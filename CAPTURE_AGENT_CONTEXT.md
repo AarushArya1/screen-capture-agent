@@ -88,6 +88,10 @@ Orcapo's code must stay proprietary. Only permissive dependencies are allowed.
 
 If a listed crate turns out not to work on a platform (e.g. missing titles), say so and propose an alternative with its license before switching.
 
+> **Observed and decided 2026-12-10 (see `DECISIONS.md`):**
+> - Tauri v2.13 pulls in MPL-2.0 crates. `cssparser`, `cssparser-macros`, `selectors` and `dtoa-short` are compile-time only. `option-ext` 0.2.0 ships in the binary (through `dirs`). Aarush approved these 5, pinned by version, as `cargo-deny` exceptions. Any other MPL crate still fails CI.
+> - `active-win-pos-rs` 0.11 on macOS returns the first ≥ 50 px window of the frontmost app, which is often an untitled helper window, so titles came back empty even with permission granted. Titles now come from our own lookup using `core-foundation`/`core-graphics` (MIT OR Apache-2.0); the crate still supplies the app name.
+
 ---
 
 ## 5. Architecture
@@ -240,6 +244,7 @@ Keep the rules in one module with unit tests for each rule, using **synthetic st
 ### 8.4 Platform permissions
 - **macOS:** reading other apps' window titles needs Screen Recording permission on recent macOS versions, and some APIs need Accessibility. Verify exactly which ones `active-win-pos-rs` needs, document them, and detect a missing permission (titles come back empty) so the tray shows a fix-it prompt. For MDM deployments, document the PPPC (Privacy Preferences Policy Control) profile; note that macOS lets MDM pre-approve Accessibility but only lets standard users allow Screen Recording themselves, so verify the current rules and state them in the admin guide.
 - **Windows:** no special permission for window titles; elevated-privilege windows may return empty titles, which is acceptable.
+- **Verified 2026-12-10 (macOS 26.5):** titles are read from `CGWindowListCopyWindowInfo` (`kCGWindowName`), which needs **Screen Recording** only. Accessibility is not used. The agent checks the permission with `CGPreflightScreenCaptureAccess()` and shows it in the tray.
 
 ---
 

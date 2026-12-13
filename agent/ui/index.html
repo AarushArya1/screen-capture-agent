@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>About Orcapo Agent</title>
+<style>
+  :root { --bg: #ffffff; --fg: #1d2330; --muted: #5b6475; --line: #e3e6ec; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #1b1e24; --fg: #e8eaee; --muted: #9aa2b1; --line: #333844; } }
+  body { margin: 0; padding: 24px; background: var(--bg); color: var(--fg);
+         font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  p.muted { color: var(--muted); margin: 0 0 16px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted);
+       border-top: 1px solid var(--line); padding-top: 12px; margin: 16px 0 6px; }
+  ul { margin: 0; padding-left: 18px; }
+</style>
+</head>
+<body>
+  <h1>Orcapo Agent</h1>
+  <p class="muted">Development build (Phase 1). Nothing is uploaded.</p>
+  <h2>What is recorded</h2>
+  <ul>
+    <li>Which app is in front, and its window title</li>
+    <li>Whether you are active or away (no input for a few minutes)</li>
+  </ul>
+  <h2>What is never recorded</h2>
+  <ul>
+    <li>Keystrokes, screenshots, screen recordings, audio, clipboard or file contents</li>
+  </ul>
+  <h2>Pausing</h2>
+  <p>Use “Pause capture” in the menu bar icon. Nothing is recorded while paused.</p>
+  <h2>Open-source licenses</h2>
+  <p>This app uses open-source components under permissive licenses. Their notices are listed in THIRD_PARTY_NOTICES, shipped with the app.</p>
+</body>
+</html>
