@@ -4,3 +4,7 @@
 *.sqlite3
 *.sqlite3-*
 /agent/gen/schemas
+ingest/.venv
+ingest/*.sqlite3
+__pycache__/
+.pytest_cache/

@@ -34,3 +34,32 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test --all-targets
       - run: cargo build --release
+
+  ingest:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: orcapo
+          POSTGRES_PASSWORD: orcapo
+          POSTGRES_DB: ingest_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U orcapo" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: ingest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked --python 3.12
+      - name: Tests (SQLite)
+        run: uv run pytest -q
+      - name: Tests (Postgres)
+        run: uv run pytest -q
+        env:
+          ORCAPO_TEST_DATABASE_URL: postgresql+pg8000://orcapo:orcapo@localhost:5432/ingest_test
+      - name: License gate (§4)
+        run: uv run python ../tools/check_python_licenses.py orcapo-ingest --allow-file license-exceptions.json
