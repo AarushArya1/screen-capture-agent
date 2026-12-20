@@ -1,0 +1,37 @@
+[project]
+name = "orcapo-ingest"
+version = "0.1.0"
+description = "Orcapo ingest API: device enrollment, event batches, tenant policy"
+requires-python = ">=3.12,<3.14"
+license = { text = "LicenseRef-Orcapo-Proprietary" }
+dependencies = [
+    "fastapi==0.135.1",
+    "uvicorn==0.40.0",
+    "sqlalchemy==2.0.46",
+    "pg8000==1.31.5",
+    "presidio-analyzer==2.2.360",
+    # spaCy model for Presidio, pinned so the server never downloads at runtime.
+    "en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl",
+]
+
+[dependency-groups]
+dev = [
+    "pytest==9.0.2",
+    "httpx==0.28.1",
+]
+
+[project.scripts]
+orcapo-ingest-admin = "orcapo_ingest.admin:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/orcapo_ingest"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

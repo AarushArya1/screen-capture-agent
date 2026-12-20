@@ -1,0 +1,7 @@
+{
+  "_comment": "Approved by Aarush 2026-12-19 (DECISIONS.md). MPL-2.0 packages Presidio depends on, used unmodified. Pinned: a version bump or any other MPL package fails CI and needs a new decision.",
+  "exceptions": {
+    "certifi==2026.11.20": "MPL-2.0",
+    "tqdm==4.70.2": "MPL-2.0 AND MIT"
+  }
+}

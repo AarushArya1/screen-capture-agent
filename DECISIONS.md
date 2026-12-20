@@ -18,9 +18,24 @@ One line each: date, decision, why. Newest last.
 - 2026-12-10 — Each macOS poll runs inside an Objective-C autorelease pool. — A 20,000-poll soak shows flat memory (~12 MB RSS) with it.
 - 2026-12-10 — **(Aarush)** Allow the 5 MPL-2.0 crates Tauri v2 depends on through pinned `cargo-deny` exceptions, used unmodified: `cssparser@0.38.0`, `cssparser-macros@0.7.1`, `selectors@0.41.0`, `dtoa-short@0.3.5` (compile-time only, via `tauri-utils` → `dom_query`) and `option-ext@0.2.0` (ships, via `dirs`). — Unavoidable with Tauri v2; MPL is file-level copyleft and leaves Orcapo code proprietary. A version bump or any other MPL crate fails CI.
 - 2026-12-10 — **(Aarush)** macOS titles come from our own lookup (`pick_title`): the frontmost layer-0 window of the frontmost app that has a title. `active-win-pos-rs` stays for the app name. Adds `core-foundation 0.10.1` and `core-graphics 0.25.0` (MIT OR Apache-2.0, already in the tree via Tauri) as direct macOS deps. — The crate picked untitled helper windows: 0/20,000 polls had titles before, 20,000/20,000 after. Still needs only Screen Recording.
-
+- 2026-12-19 — **(Aarush)** Ingest API in Python 3.12 + FastAPI, in `ingest/`. — Presidio and the reconstruction pipeline are Python.
+- 2026-12-19 — **(Aarush)** Postgres in production, SQLite for tests and local work, through SQLAlchemy Core. CI runs the tests on both. — No Postgres needed to develop.
+- 2026-12-19 — Postgres driver `pg8000` (BSD-3-Clause), not `psycopg` (LGPL, banned). Sync SQLAlchemy, not async. — Async SQLAlchemy needs `greenlet` (PSF-2.0 at the time of choosing); sync is simpler and fast enough here.
+- 2026-12-19 — **(Aarush)** Python license gate (`tools/check_python_licenses.py`) also allows PSF-2.0, CNRI-Python, MIT-0, 0BSD and CC0-1.0. Pinned MPL-2.0 exceptions: `certifi==2026.11.20`, `tqdm==4.70.2` (via Presidio), in `ingest/license-exceptions.json`. — All are permissive or file-level copyleft used unmodified; any other MPL package fails CI.
+- 2026-12-19 — Device tokens and enrollment codes are random, prefixed (`odt_`, `oec_`) and stored only as SHA-256 hashes. Codes are single-use and expire after 14 days. — A database leak exposes no usable credentials.
+- 2026-12-19 — Batches are idempotent on `(device_id, batch_id)`, not `batch_id` alone. — One device cannot block another's batch ids.
+- 2026-12-19 — A batch is rejected whole if any event has `redacted: false`, mismatches the token's identity, or fails the schema; incognito web events are dropped and counted. — Fail closed (§8.2, §12).
+- 2026-12-19 — Presidio backstop uses `en_core_web_sm`, threshold 0.4, entities email, phone, person, card, IBAN, SSN, IP. URLs keep scheme and host; path segments and query parts are scrubbed one by one; URL credentials are dropped. — 0.4 is Presidio's score for phone numbers without context. Scanning a whole path missed emails in it. The host is needed for the §11 comparison.
+- 2026-12-19 — Error responses and logs never echo submitted values. — §8.3.
+- 2026-12-19 — Pipeline adapter exports ActivityWatch's export format, with bucket ids `<watcher>_<device_id>`. — Pipeline runs unchanged (§6); device id fixes the hostname split (§2).
 ## Follow-ups
 
 - SIGTERM (e.g. `launchctl stop`) skips Tauri's exit path, losing the in-memory open event (at most a few minutes). macOS logout/shutdown goes through the normal quit path. Handle signals before Phase 5.
 - Lock screen and sleep are detected by polling (`loginwindow`, gaps between polls), not OS notifications. Revisit if the Gate 1 comparison shows boundary errors.
 - `pick_title` can return a background window's title when the focused window of the same app is untitled. Measure in the Gate 1 comparison.
+- Ingest: switch from `create_all` to Alembic migrations before the first pilot.
+- Ingest: add Postgres row-level security as a second layer behind the app's `tenant_id` filters.
+- Ingest: the small spaCy model can tag a whole title as PERSON (e.g. "Name - App" becomes `<PERSON>`). Measure title loss in the Gate 2 benchmark; consider `en_core_web_lg`.
+- Ingest: confirm `export-aw` output against the pipeline's actual loader (PROJECT_CONTEXT.md is not in this repo).
+- Ingest: device heartbeat endpoint (extension missing, permission missing) not built yet (§5).
+- Ingest: admin auth is the CLI with database access; a web admin API needs its own auth design.
