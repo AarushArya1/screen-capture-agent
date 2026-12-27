@@ -1,4 +1,5 @@
-//! End-to-end: scripted collectors → merger → SQLite buffer. Synthetic data only.
+//! End-to-end: scripted collectors → merger → redactor → SQLite buffer.
+//! Synthetic data only.
 
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use orcapo_agent::buffer::Buffer;
@@ -6,6 +7,7 @@ use orcapo_agent::capture::Capture;
 use orcapo_agent::collectors::idle::ScriptedIdleSource;
 use orcapo_agent::collectors::window::ScriptedWindowSource;
 use orcapo_agent::merge::MergeConfig;
+use orcapo_agent::redact::{RedactConfig, Redactor};
 use orcapo_agent::schema::{AfkStatus, Event, EventData, Identity, WindowData};
 
 fn t0() -> DateTime<Utc> {
@@ -38,6 +40,7 @@ fn scripted_session_is_merged_and_buffered() {
         ScriptedWindowSource::new(windows),
         ScriptedIdleSource::new(idle),
         MergeConfig::default(),
+        Redactor::new(&RedactConfig::default()),
         Buffer::open(&path).unwrap(),
     );
     for s in 0..290 {
@@ -83,7 +86,7 @@ fn scripted_session_is_merged_and_buffered() {
         wire.validate().unwrap();
         let json = serde_json::to_value(&wire).unwrap();
         assert!(json["timestamp"].as_str().unwrap().ends_with('Z'));
-        assert!(!e.redacted, "phase 1 has no redactor; events must say so");
+        assert!(e.redacted, "every stored event must have been redacted");
     }
 }
 
@@ -93,6 +96,7 @@ fn pause_records_nothing_until_resumed() {
         ScriptedWindowSource::new([win("Synthetic Editor", "a")]),
         ScriptedIdleSource::new([0.0]),
         MergeConfig::default(),
+        Redactor::new(&RedactConfig::default()),
         Buffer::open_in_memory().unwrap(),
     );
     for s in 0..10 {
@@ -117,4 +121,87 @@ fn pause_records_nothing_until_resumed() {
         .iter()
         .all(|e| e.end() <= t0() + Duration::seconds(10)
             || e.timestamp >= t0() + Duration::seconds(100)));
+}
+
+#[test]
+fn only_redacted_data_reaches_the_buffer() {
+    // 10 s each: a mail title with a planted email, a title-only app, a
+    // blocked app, then a title with a planted phone number.
+    let mut windows = Vec::new();
+    for s in 0..40 {
+        windows.push(match s / 10 {
+            0 => win("Synthetic Mail", "Inbox (12) - planted.person@example.com"),
+            1 => win("Messages", "Planted Contact Name"),
+            2 => win("Synthetic Vault", "Planted vault entry"),
+            _ => win("Synthetic Phone", "Call +1 415 555 0134"),
+        });
+    }
+    let cfg = RedactConfig {
+        blocked_apps: vec!["Synthetic Vault".into()],
+        ..RedactConfig::default()
+    };
+    let mut cap = Capture::new(
+        ScriptedWindowSource::new(windows),
+        ScriptedIdleSource::new([0.0]),
+        MergeConfig::default(),
+        Redactor::new(&cfg),
+        Buffer::open_in_memory().unwrap(),
+    );
+    for s in 0..40 {
+        cap.tick(t0() + Duration::seconds(s));
+    }
+    cap.shutdown();
+    assert!(cap.status().error.is_none());
+
+    let evs = cap
+        .buffer()
+        .events_between(t0(), t0() + Duration::hours(1))
+        .unwrap();
+    let windows: Vec<(String, String)> = evs
+        .iter()
+        .filter_map(|e| match &e.data {
+            EventData::Window(w) => Some((w.app.clone(), w.title.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        windows,
+        vec![
+            ("Synthetic Mail".into(), "Inbox - <EMAIL>".into()),
+            ("Messages".into(), "<REDACTED_TITLE>".into()),
+            ("Synthetic Phone".into(), "Call <PHONE>".into()),
+        ]
+    );
+    assert!(evs.iter().all(|e| e.redacted));
+    let dump = format!("{evs:?}");
+    for planted in ["planted.person", "Planted Contact", "Planted vault", "415"] {
+        assert!(!dump.contains(planted), "{planted} reached the buffer");
+    }
+    let counts = cap.redaction_counts();
+    use orcapo_agent::redact::Rule;
+    assert_eq!(counts.get(Rule::BlockedApp), 1);
+    assert_eq!(counts.get(Rule::TitleOnly), 1);
+}
+
+#[test]
+fn records_nothing_if_the_redactor_is_unavailable() {
+    // Built at run time so the deliberately invalid pattern is not linted.
+    let pattern = String::from("(");
+    let broken = regex::Regex::new(&pattern).unwrap_err();
+    let mut cap = Capture::new(
+        ScriptedWindowSource::new([win("Synthetic Editor", "a")]),
+        ScriptedIdleSource::new([0.0]),
+        MergeConfig::default(),
+        Err(broken.into()),
+        Buffer::open_in_memory().unwrap(),
+    );
+    for s in 0..20 {
+        cap.tick(t0() + Duration::seconds(s));
+    }
+    cap.shutdown();
+    assert_eq!(cap.buffer().count().unwrap(), 0);
+    assert_eq!(
+        cap.status().error.as_deref(),
+        Some("Redaction unavailable; not recording")
+    );
 }

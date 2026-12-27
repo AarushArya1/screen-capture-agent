@@ -8,6 +8,7 @@ use orcapo_agent::capture::{self, Capture, CaptureHandle, Command, Status};
 use orcapo_agent::collectors::idle::SystemIdleSource;
 use orcapo_agent::collectors::window::SystemWindowSource;
 use orcapo_agent::merge::MergeConfig;
+use orcapo_agent::redact::{RedactConfig, Redactor};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, Wry};
@@ -110,6 +111,9 @@ fn setup(app: &mut tauri::App<Wry>) -> Result<(), Box<dyn std::error::Error>> {
         SystemWindowSource,
         SystemIdleSource,
         MergeConfig::default(),
+        // Policy from the ingest API arrives with the uploader; until then
+        // the §7 defaults apply.
+        Redactor::new(&RedactConfig::default()),
         buffer,
     );
     let handle = capture::spawn(capture, move |s| {

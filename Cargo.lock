@@ -2685,6 +2685,8 @@ dependencies = [
  "chrono",
  "core-foundation 0.10.1",
  "core-graphics 0.25.0",
+ "percent-encoding",
+ "regex",
  "rusqlite",
  "serde",
  "serde_json",
@@ -2694,6 +2696,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "tracing-subscriber",
+ "url",
  "user-idle",
  "uuid",
 ]

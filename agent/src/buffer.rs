@@ -1,7 +1,7 @@
 //! Local event buffer (CAPTURE_AGENT_CONTEXT.md §5, component 5).
 //!
-//! Events are appended after merge (and, from Phase 2, after policy and
-//! redaction), read back for upload and for the "recorded today" view, and
+//! Events are appended after merge and redaction (§5: nothing reaches disk
+//! unredacted; `append` refuses events not marked `redacted`), read back for upload and for the "recorded today" view, and
 //! deleted once the server confirms a batch.
 //!
 //! TODO(phase 3, §8.3): encrypt at rest with a key held in the OS keychain.
@@ -19,6 +19,8 @@ pub enum BufferError {
     Sqlite(#[from] rusqlite::Error),
     #[error("stored row is corrupt: {0}")]
     Corrupt(String),
+    #[error("refusing to store an event that has not been redacted")]
+    Unredacted,
 }
 
 pub type Result<T> = std::result::Result<T, BufferError>;
@@ -95,6 +97,9 @@ impl Buffer {
     pub fn append(&mut self, events: &[LocalEvent]) -> Result<()> {
         if events.is_empty() {
             return Ok(());
+        }
+        if events.iter().any(|e| !e.redacted) {
+            return Err(BufferError::Unredacted);
         }
         let tx = self.conn.transaction()?;
         {
@@ -205,7 +210,7 @@ mod tests {
                 app: app.into(),
                 title: "synthetic".into(),
             }),
-            redacted: false,
+            redacted: true,
         }
     }
 
@@ -225,6 +230,20 @@ mod tests {
         assert_eq!(got, vec![ev(0, "A"), ev(2, "B")]);
         let all = b.oldest(10).unwrap();
         assert_eq!(all[2].1, afk);
+    }
+
+    #[test]
+    fn refuses_unredacted_events_and_writes_nothing() {
+        let mut b = Buffer::open_in_memory().unwrap();
+        let raw = LocalEvent {
+            redacted: false,
+            ..ev(1, "B")
+        };
+        assert!(matches!(
+            b.append(&[ev(0, "A"), raw]),
+            Err(BufferError::Unredacted)
+        ));
+        assert_eq!(b.count().unwrap(), 0);
     }
 
     #[test]
