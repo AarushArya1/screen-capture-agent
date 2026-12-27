@@ -1,8 +1,10 @@
-//! Capture loop: collect → merge → buffer (§5, "Order of processing").
+//! Capture loop: collect → merge → redact → buffer (§5, "Order of
+//! processing"). The policy filter (work hours) lands between merge and
+//! redact in a later step; blocked apps/domains and incognito are already
+//! handled by the redactor (§8.2 rules 1–2).
 //!
-//! Phase 2 inserts the policy filter and redactor between merge and buffer.
-//! Until then, events are stored with `redacted: false` and nothing is
-//! uploaded.
+//! Fail closed (§12): if the redactor could not be built, or it panics on an
+//! event, nothing is stored and the tray shows an error.
 
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
@@ -14,6 +16,7 @@ use chrono::{DateTime, Utc};
 use crate::buffer::Buffer;
 use crate::collectors::{IdleSource, WindowSource};
 use crate::merge::{MergeConfig, Merger, Poll};
+use crate::redact::{Outcome, RedactError, Redactor, RuleCounts};
 use crate::schema::LocalEvent;
 
 pub const POLL_INTERVAL: Duration = Duration::from_secs(1);
@@ -21,6 +24,8 @@ pub const POLL_INTERVAL: Duration = Duration::from_secs(1);
 const PERMISSION_CHECK_EVERY: u64 = 30;
 /// Events kept in memory if the buffer cannot be written, before dropping.
 const MAX_UNSAVED: usize = 10_000;
+
+const ERR_REDACTION: &str = "Redaction unavailable; not recording";
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Status {
@@ -43,6 +48,8 @@ pub struct Capture<W: WindowSource, I: IdleSource> {
     window: W,
     idle: I,
     merger: Merger,
+    /// `None` if it failed to build: then nothing is recorded.
+    redactor: Option<Redactor>,
     buffer: Buffer,
     unsaved: Vec<LocalEvent>,
     status: Status,
@@ -50,16 +57,40 @@ pub struct Capture<W: WindowSource, I: IdleSource> {
 }
 
 impl<W: WindowSource, I: IdleSource> Capture<W, I> {
-    pub fn new(window: W, idle: I, cfg: MergeConfig, buffer: Buffer) -> Self {
+    pub fn new(
+        window: W,
+        idle: I,
+        cfg: MergeConfig,
+        redactor: Result<Redactor, RedactError>,
+        buffer: Buffer,
+    ) -> Self {
+        let mut status = Status::default();
+        let redactor = match redactor {
+            Ok(r) => Some(r),
+            Err(e) => {
+                tracing::error!(error = %e, "redactor unavailable; not recording");
+                status.error = Some(ERR_REDACTION.into());
+                None
+            }
+        };
         Capture {
             window,
             idle,
             merger: Merger::new(cfg),
+            redactor,
             buffer,
             unsaved: Vec::new(),
-            status: Status::default(),
+            status,
             polls: 0,
         }
+    }
+
+    /// Redaction counts per rule (counts only, never values).
+    pub fn redaction_counts(&self) -> RuleCounts {
+        self.redactor
+            .as_ref()
+            .map(|r| r.counts().clone())
+            .unwrap_or_default()
     }
 
     pub fn status(&self) -> &Status {
@@ -120,11 +151,36 @@ impl<W: WindowSource, I: IdleSource> Capture<W, I> {
     pub fn shutdown(&mut self) {
         let evs = self.merger.close_all();
         self.store(evs);
-        tracing::info!(unsaved = self.unsaved.len(), "capture stopped");
+        let counts: Vec<String> = self
+            .redaction_counts()
+            .iter()
+            .map(|(r, n)| format!("{}={n}", r.as_str()))
+            .collect();
+        tracing::info!(
+            unsaved = self.unsaved.len(),
+            redactions = %counts.join(","),
+            "capture stopped"
+        );
     }
 
     fn store(&mut self, evs: Vec<LocalEvent>) {
-        self.unsaved.extend(evs);
+        let Some(redactor) = self.redactor.as_mut() else {
+            // Fail closed: without a redactor nothing may reach disk.
+            return;
+        };
+        for ev in evs {
+            let out =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| redactor.redact(ev)));
+            match out {
+                Ok(Outcome::Keep(e)) => self.unsaved.push(e),
+                Ok(Outcome::Drop(_)) => {}
+                Err(_) => {
+                    // The panic message could quote event data; don't log it.
+                    tracing::error!("redactor panicked; event dropped");
+                    self.status.error = Some(ERR_REDACTION.into());
+                }
+            }
+        }
         if self.unsaved.is_empty() {
             return;
         }

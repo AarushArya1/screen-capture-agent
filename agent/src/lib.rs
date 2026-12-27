@@ -5,4 +5,5 @@ pub mod buffer;
 pub mod capture;
 pub mod collectors;
 pub mod merge;
+pub mod redact;
 pub mod schema;

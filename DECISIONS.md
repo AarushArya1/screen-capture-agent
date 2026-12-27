@@ -28,6 +28,12 @@ One line each: date, decision, why. Newest last.
 - 2026-12-19 — Presidio backstop uses `en_core_web_sm`, threshold 0.4, entities email, phone, person, card, IBAN, SSN, IP. URLs keep scheme and host; path segments and query parts are scrubbed one by one; URL credentials are dropped. — 0.4 is Presidio's score for phone numbers without context. Scanning a whole path missed emails in it. The host is needed for the §11 comparison.
 - 2026-12-19 — Error responses and logs never echo submitted values. — §8.3.
 - 2026-12-19 — Pipeline adapter exports ActivityWatch's export format, with bucket ids `<watcher>_<device_id>`. — Pipeline runs unchanged (§6); device id fixes the hostname split (§2).
+- 2026-12-27 — On-device redactor (`agent/src/redact.rs`) applies §8.2 rules 1–6 in order to every closed event before it is buffered; the buffer refuses events not marked `redacted`. If the redactor can't be built or panics, nothing is stored and the tray shows "Redaction unavailable". — §5 "nothing is written to disk before redaction"; fail closed (§12).
+- 2026-12-27 — ID thresholds: digit runs of 5+, alphanumeric tokens of 16+ that contain a digit, UUIDs. Card-shaped digit groups (16–19 digits) and dotted IPv4 addresses become `<ID>`. — Catches order numbers and tokens; leaves years, versions, dates and long words.
+- 2026-12-27 — Phones: `+` international (8–15 digits), `(415) 555-0134`, grouped digits with 9–15 digits, and `555-0134`. Matches back off to the last whole digit group when the next character is a letter or digit. — Rust's regex has no lookahead; without the back-off, a phone followed by a digit-led token leaked (caught by the idempotence test).
+- 2026-12-27 — Added beyond §8.2: home-directory user names (`/Users/<name>`, `/home/<name>`, `C:\Users\<name>`, and the same in `file://` URLs) become `<USER>`; URL credentials are dropped; `data:` and `javascript:` URLs keep only the scheme. — Editor titles and file URLs carry the OS user name; stricter only, no schema change.
+- 2026-12-27 — An unparseable URL drops its event; `*.bank.com` also blocks `bank.com`; app names match case-insensitively without `.exe`; the default `url_param_allowlist` is empty. — Fail closed: an unparseable URL can't be checked against blocked domains, and search queries can be personal.
+- 2026-12-27 — Unread counters are removed only when followed by whitespace or the end (`Inbox (16,221) - Mail`, `(3) Video`), so `report (2).pdf` keeps its number. A title-only app with an empty title stays empty. — Keeps file names; keeps the missing-permission signal visible.
 ## Follow-ups
 
 - SIGTERM (e.g. `launchctl stop`) skips Tauri's exit path, losing the in-memory open event (at most a few minutes). macOS logout/shutdown goes through the normal quit path. Handle signals before Phase 5.
@@ -39,3 +45,8 @@ One line each: date, decision, why. Newest last.
 - Ingest: confirm `export-aw` output against the pipeline's actual loader (PROJECT_CONTEXT.md is not in this repo).
 - Ingest: device heartbeat endpoint (extension missing, permission missing) not built yet (§5).
 - Ingest: admin auth is the CLI with database access; a web admin API needs its own auth design.
+- Redactor: names and other free text in titles are not detected on the device (only by the server's Presidio pass). Measure what reaches the server in the Gate 2 benchmark.
+- Redactor: incognito *window* titles (not tab events) are still recorded until the extension reports incognito state.
+- Redactor: rows written during Phase 1 testing are still unredacted in the local buffer; the uploader must never send `redacted = 0` rows (the server also rejects them).
+- Redactor: policy fields come from the §7 defaults until the uploader fetches tenant policy.
+- `cargo deny check advisories` reports RUSTSEC-2026-0543 (chrono unmaintained, no vulnerability). CI only gates licenses/bans/sources. Consider moving to `jiff` or `time` (both MIT OR Apache-2.0).
