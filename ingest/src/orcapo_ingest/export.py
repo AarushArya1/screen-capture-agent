@@ -36,7 +36,9 @@ def export_aw(
     until: datetime | None = None,
 ) -> dict:
     e = db.events.c
-    q = sa.select(db.events).where(e.tenant_id == tenant_id)
+    # Pause markers have no ActivityWatch equivalent; the pipeline reads
+    # them from the event store, not from this export.
+    q = sa.select(db.events).where(e.tenant_id == tenant_id, e.source.in_(list(BUCKETS)))
     if user_id:
         q = q.where(e.user_id == user_id)
     if since:

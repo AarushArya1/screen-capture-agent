@@ -12,7 +12,7 @@ from typing import Protocol
 from urllib.parse import urlsplit, urlunsplit
 
 # Fields scanned per source. App names and booleans are left alone.
-SCANNED_FIELDS = {"window": ("title",), "web": ("title", "url"), "afk": ()}
+SCANNED_FIELDS = {"window": ("title",), "web": ("title", "url"), "afk": (), "pause": ()}
 
 
 class Scrubber(Protocol):

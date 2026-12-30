@@ -281,7 +281,8 @@ impl Redactor {
                 Ok(w) => EventData::Web(w),
                 Err(rule) => return self.drop(rule),
             },
-            afk @ EventData::Afk(_) => afk,
+            // No titles or URLs to redact.
+            other @ (EventData::Afk(_) | EventData::Pause(_)) => other,
         };
         Outcome::Keep(LocalEvent {
             data,

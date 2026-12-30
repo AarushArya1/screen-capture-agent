@@ -35,6 +35,12 @@ One line each: date, decision, why. Newest last.
 - 2026-12-27 — An unparseable URL drops its event; `*.bank.com` also blocks `bank.com`; app names match case-insensitively without `.exe`; the default `url_param_allowlist` is empty. — Fail closed: an unparseable URL can't be checked against blocked domains, and search queries can be personal.
 - 2026-12-27 — Unread counters are removed only when followed by whitespace or the end (`Inbox (16,221) - Mail`, `(3) Video`), so `report (2).pdf` keeps its number. A title-only app with an empty title stays empty. — Keeps file names; keeps the missing-permission signal visible.
 - 2026-12-29 — Tray updates from the capture thread are posted to the UI thread (`run_on_main_thread`) instead of made directly; the capture thread does not publish status on shutdown; quitting waits at most 3 s for the capture thread (`CaptureHandle::stop`). — The full-day run hung on Quit: the exit handler waited for the capture thread while the capture thread's tray update waited for the UI thread. Open events were already saved, so no data was lost.
+- 2026-12-29 — **(Aarush)** Pause markers are events with `source: "pause"` and empty `data`; `schema_version` stays 1 (nothing deployed). The ingest API stores them and leaves them out of the ActivityWatch export. — §7 asks for a marker so analysts know a gap was intentional.
+- 2026-12-29 — **(Aarush)** New optional policy field `max_pause_minutes` (1–1440; absent = no limit), in the agent and the ingest API. The tray shows "Capture paused until HH:MM". — §7 mentions an admin-set maximum pause but had no field for it.
+- 2026-12-29 — **(Aarush)** Tray lines: "Outside work hours (not recording)", "Capture turned off by your organization", "Policy unavailable; not recording".
+- 2026-12-29 — Policy filter (`agent/src/policy.rs`) runs between merge and redact: events are clipped to work hours in the device's local time (an away period across two work days is split in two); outside hours or with capture off nothing is polled. `end` at or before `start` means an overnight window. — §5 order of processing; nothing outside hours reaches disk.
+- 2026-12-29 — Policy is cached in the buffer's `meta` table. None stored → §7 defaults; a stored copy that can't be parsed or validated → record nothing and show "Policy unavailable" (fail closed). Validation mirrors the ingest API's limits. — §7 "work with the cached copy if offline"; §12 fail closed.
+- 2026-12-29 — Local times skipped by a daylight-saving change move to the next valid time; repeated times take the earlier instant. — Keeps work-hour boundaries defined on DST days.
 ## Follow-ups
 
 - SIGTERM (e.g. `launchctl stop`) skips Tauri's exit path, losing the in-memory open event (at most a few minutes). macOS logout/shutdown goes through the normal quit path. Handle signals before Phase 5.
@@ -52,3 +58,6 @@ One line each: date, decision, why. Newest last.
 - Redactor: policy fields come from the §7 defaults until the uploader fetches tenant policy.
 - `cargo deny check advisories` reports RUSTSEC-2026-0543 (chrono unmaintained, no vulnerability). CI only gates licenses/bans/sources. Consider moving to `jiff` or `time` (both MIT OR Apache-2.0).
 - The tray app used 66 MB RSS at the end of the 2026-12-29 full-day run, above the ~50 MB budget (§3). The 12 MB figure came from the probe harness, not the tray app. Measure the tray app over a day and trim (e.g. avoid creating the webview until About is opened).
+- Policy: daylight-saving boundaries are handled but only tested with fixed offsets (no tz database in tests). Add a test with a real zone if a DST bug appears in the side-by-side run.
+- Policy: a pause marker is written when the pause ends; if the agent is killed mid-pause, the marker is lost.
+- Policy: refreshing the cached policy from the ingest API (start-up and hourly) comes with the uploader (Phase 3).

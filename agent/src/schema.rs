@@ -20,6 +20,8 @@ pub enum EventData {
     Window(WindowData),
     Web(WebData),
     Afk(AfkData),
+    /// The employee paused capture; timestamp and duration cover the pause.
+    Pause(PauseData),
 }
 
 impl EventData {
@@ -28,6 +30,7 @@ impl EventData {
             EventData::Window(_) => Source::Window,
             EventData::Web(_) => Source::Web,
             EventData::Afk(_) => Source::Afk,
+            EventData::Pause(_) => Source::Pause,
         }
     }
 
@@ -37,6 +40,7 @@ impl EventData {
             EventData::Window(d) => serde_json::to_value(d),
             EventData::Web(d) => serde_json::to_value(d),
             EventData::Afk(d) => serde_json::to_value(d),
+            EventData::Pause(d) => serde_json::to_value(d),
         }
         .expect("event data always serializes")
     }
@@ -54,6 +58,7 @@ pub enum Source {
     Window,
     Web,
     Afk,
+    Pause,
 }
 
 impl Source {
@@ -62,6 +67,7 @@ impl Source {
             Source::Window => "window",
             Source::Web => "web",
             Source::Afk => "afk",
+            Source::Pause => "pause",
         }
     }
 }
@@ -93,6 +99,11 @@ pub struct WebData {
 pub struct AfkData {
     pub status: AfkStatus,
 }
+
+/// `source: "pause"` — no ActivityWatch equivalent. Carries no data (§7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PauseData {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum AfkStatus {
@@ -267,6 +278,7 @@ mod tests {
             EventData::Afk(AfkData {
                 status: AfkStatus::NotAfk,
             }),
+            EventData::Pause(PauseData {}),
         ];
         for data in datas {
             let local = LocalEvent {
@@ -323,5 +335,13 @@ mod tests {
         let d = window_event().data;
         let back = EventData::from_parts(d.source().as_str(), d.data_json()).unwrap();
         assert_eq!(back, d);
+    }
+
+    #[test]
+    fn pause_has_empty_data_and_rejects_fields() {
+        let p = EventData::Pause(PauseData {});
+        assert_eq!(p.source().as_str(), "pause");
+        assert_eq!(p.data_json(), serde_json::json!({}));
+        assert!(EventData::from_parts("pause", serde_json::json!({"reason": "x"})).is_err());
     }
 }
