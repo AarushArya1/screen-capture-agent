@@ -46,6 +46,10 @@ class AfkData(Strict):
     status: Literal["afk", "not-afk"]
 
 
+class PauseData(Strict):
+    """Pause markers carry no data: timestamp and duration cover the pause (§7)."""
+
+
 class _EventBase(Strict):
     schema_version: int
     tenant_id: str = Field(min_length=1, max_length=64)
@@ -97,7 +101,14 @@ class AfkEvent(_EventBase):
     data: AfkData
 
 
-Event = Annotated[Union[WindowEvent, WebEvent, AfkEvent], Field(discriminator="source")]
+class PauseEvent(_EventBase):
+    source: Literal["pause"]
+    data: PauseData
+
+
+Event = Annotated[
+    Union[WindowEvent, WebEvent, AfkEvent, PauseEvent], Field(discriminator="source")
+]
 
 
 class Batch(Strict):
@@ -175,6 +186,8 @@ class Policy(Strict):
     url_param_allowlist: list[str] = []
     idle_threshold_seconds: int = Field(180, ge=30, le=3600)
     upload_interval_seconds: int = Field(300, ge=30, le=86400)
+    # Pauses end on their own after this many minutes; None means no limit.
+    max_pause_minutes: int | None = Field(None, ge=1, le=1440)
 
 
 EnrollResponse.model_rebuild()

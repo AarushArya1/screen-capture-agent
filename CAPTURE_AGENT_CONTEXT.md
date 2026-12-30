@@ -168,6 +168,7 @@ The same shape as ActivityWatch events (timestamp, duration, data) plus tenant f
 | `window` | `app`, `title` | `aw-watcher-window` |
 | `web` | `url`, `title`, `incognito`, `audible`, `tabCount`, `browser` | `aw-watcher-web-chrome` |
 | `afk` | `status`: `"afk"` or `"not-afk"` | `aw-watcher-afk` |
+| `pause` | none (`{}`); timestamp and duration cover the pause | none (left out of the ActivityWatch export) |
 | `editor` (later) | `project`, `language`, `file` | IDE watchers |
 
 ### 6.2 Field rules
@@ -207,13 +208,15 @@ Tenant policy is set by the client admin, served by the ingest API, cached on th
   "title_only_apps": ["Messages", "WhatsApp", "Slack"],
   "url_param_allowlist": ["q", "keywords"],
   "idle_threshold_seconds": 180,
-  "upload_interval_seconds": 300
+  "upload_interval_seconds": 300,
+  "max_pause_minutes": 120
 }
 ```
 
 - `title_only_apps`: record the app name only; replace the title with `<REDACTED_TITLE>`. Messaging titles are usually a person's name.
 - Pause by the employee: no events recorded until resumed (or an admin-set maximum pause ends). Record a `pause` marker with no data so analysts know the gap is intentional.
 - Defaults if no policy is available: capture during 08:00–19:00 local on weekdays, nothing blocked, `title_only_apps` as above.
+- **Decided 2026-12-29 (Aarush):** the pause marker is an event with `source: "pause"` and empty `data`, kept at `schema_version` 1 because no agent had been deployed. `max_pause_minutes` (1–1440, optional; absent means no limit) ends a pause automatically.
 
 ---
 

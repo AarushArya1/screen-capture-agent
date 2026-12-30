@@ -7,8 +7,7 @@ use orcapo_agent::buffer::Buffer;
 use orcapo_agent::capture::{self, Capture, CaptureHandle, Command, Status};
 use orcapo_agent::collectors::idle::SystemIdleSource;
 use orcapo_agent::collectors::window::SystemWindowSource;
-use orcapo_agent::merge::MergeConfig;
-use orcapo_agent::redact::{RedactConfig, Redactor};
+use orcapo_agent::policy::{self, Inactive};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, Wry};
@@ -23,10 +22,27 @@ struct AppState {
 
 fn status_text(s: &Status) -> String {
     if let Some(err) = &s.error {
-        return format!("Not recording: {err}");
+        return if err.ends_with("not recording") {
+            err.clone()
+        } else {
+            format!("Not recording: {err}")
+        };
     }
     if s.paused {
-        return "Capture paused".into();
+        return match s.paused_until {
+            Some(t) => format!(
+                "Capture paused until {}",
+                t.with_timezone(&chrono::Local).format("%H:%M")
+            ),
+            None => "Capture paused".into(),
+        };
+    }
+    match s.inactive {
+        Some(Inactive::OutsideWorkHours) => return "Outside work hours (not recording)".into(),
+        Some(Inactive::DisabledByPolicy) => {
+            return "Capture turned off by your organization".into()
+        }
+        None => {}
     }
     if s.titles_permitted == Some(false) {
         return "Recording apps only (titles need Screen Recording permission)".into();
@@ -110,15 +126,10 @@ fn setup(app: &mut tauri::App<Wry>) -> Result<(), Box<dyn std::error::Error>> {
         })
         .build(app)?;
 
-    let capture = Capture::new(
-        SystemWindowSource,
-        SystemIdleSource,
-        MergeConfig::default(),
-        // Policy from the ingest API arrives with the uploader; until then
-        // the §7 defaults apply.
-        Redactor::new(&RedactConfig::default()),
-        buffer,
-    );
+    // The uploader will refresh the cached policy from the ingest API; until
+    // then it is the cached copy, or the §7 defaults if none was stored.
+    let policy = policy::load_cached(&buffer);
+    let capture = Capture::new(SystemWindowSource, SystemIdleSource, policy, buffer);
     // Tray updates are posted to the UI thread instead of made from the
     // capture thread: menu calls from another thread block until the UI
     // thread runs them, which deadlocked against the exit handler.

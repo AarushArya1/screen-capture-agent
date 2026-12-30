@@ -84,6 +84,21 @@ impl Buffer {
         Ok(self.meta("device_id")?.unwrap_or(id))
     }
 
+    /// A value from the `meta` table (e.g. the cached policy).
+    pub fn meta_value(&self, key: &str) -> Result<Option<String>> {
+        self.meta(key)
+    }
+
+    /// Insert or replace a value in the `meta` table.
+    pub fn set_meta_value(&self, key: &str, value: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO meta(key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
     fn meta(&self, key: &str) -> Result<Option<String>> {
         Ok(self
             .conn

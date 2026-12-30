@@ -69,3 +69,32 @@ def test_tenants_are_isolated(api, client, engine):
         mine = export_aw(conn, "tenant-a")
     hosts = {bk["hostname"] for bk in mine["buckets"].values()}
     assert hosts == {a["device_id"]}
+
+
+def test_pause_markers_are_stored_but_not_exported(api, client, engine):
+    dev = api.enroll()
+    pause = event(dev, "pause", data={}, timestamp="2026-06-01T16:00:12.500Z", duration=600.0)
+    r = post_batch(client, dev, batch(dev, [event(dev), pause]))
+    assert r.status_code == 200 and r.json()["stored"] == 2
+    with engine.connect() as conn:
+        sources = sorted(conn.execute(sa.text("SELECT source FROM events")).scalars())
+        out = export_aw(conn, "tenant-a")
+    assert sources == ["pause", "window"]
+    assert list(out["buckets"]) == [f"aw-watcher-window_{dev['device_id']}"]
+
+
+def test_pause_markers_must_have_empty_data(api, client):
+    dev = api.enroll()
+    bad = event(dev, "pause", data={"reason": "lunch"})
+    assert post_batch(client, dev, batch(dev, [bad])).status_code == 422
+
+
+def test_max_pause_minutes(api, engine):
+    from pydantic import ValidationError
+
+    with engine.begin() as conn:
+        assert service.set_policy(conn, "tenant-a", {}).max_pause_minutes is None
+        assert service.set_policy(conn, "tenant-a", {"max_pause_minutes": 90}).max_pause_minutes == 90
+    for bad in (0, 1441):
+        with engine.begin() as conn, pytest.raises(ValidationError):
+            service.set_policy(conn, "tenant-a", {"max_pause_minutes": bad})
