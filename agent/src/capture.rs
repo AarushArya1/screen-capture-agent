@@ -213,6 +213,25 @@ pub struct CaptureHandle {
     pub thread: JoinHandle<()>,
 }
 
+impl CaptureHandle {
+    /// Ask the capture thread to save open events and stop, waiting at most
+    /// `timeout`. Returns false if it did not finish in time; the caller
+    /// should then exit anyway rather than hang.
+    pub fn stop(self, timeout: Duration) -> bool {
+        let _ = self.commands.send(Command::Shutdown);
+        let deadline = Instant::now() + timeout;
+        while !self.thread.is_finished() {
+            if Instant::now() >= deadline {
+                tracing::error!("capture thread did not stop in time; exiting anyway");
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = self.thread.join();
+        true
+    }
+}
+
 /// Run the capture loop on its own thread. `on_status` is called whenever the
 /// status changes (e.g. to update the tray).
 pub fn spawn<W, I>(
@@ -256,8 +275,10 @@ fn run_loop<W: WindowSource, I: IdleSource>(
             Ok(Command::Pause) => capture.pause(),
             Ok(Command::Resume) => capture.resume(),
             Ok(Command::Shutdown) | Err(RecvTimeoutError::Disconnected) => {
+                // Don't publish: on quit the UI thread is waiting for this
+                // thread, and a tray update would wait for the UI thread
+                // (the 2026-12-29 quit hang).
                 capture.shutdown();
-                publish(capture.status());
                 return;
             }
             Err(RecvTimeoutError::Timeout) => {
@@ -270,5 +291,73 @@ fn run_loop<W: WindowSource, I: IdleSource>(
             }
         }
         publish(capture.status());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::collectors::idle::ScriptedIdleSource;
+    use crate::collectors::window::ScriptedWindowSource;
+    use crate::redact::{RedactConfig, Redactor};
+    use crate::schema::WindowData;
+
+    /// Regression for the quit hang: the status callback stands in for a
+    /// tray update that needs the UI thread, and the test thread plays the
+    /// UI thread blocked in the exit handler. Shutdown must still finish.
+    #[test]
+    fn shutdown_does_not_wait_on_the_status_callback() {
+        let capture = Capture::new(
+            ScriptedWindowSource::new([Some(WindowData {
+                app: "Synthetic Editor".into(),
+                title: "notes".into(),
+            })]),
+            ScriptedIdleSource::new([0.0]),
+            MergeConfig::default(),
+            Redactor::new(&RedactConfig::default()),
+            Buffer::open_in_memory().unwrap(),
+        );
+        let ui = Arc::new(Mutex::new(()));
+        let ui_cb = Arc::clone(&ui);
+        let (seen_tx, seen_rx) = std::sync::mpsc::channel();
+        let handle = spawn(capture, move |s: &Status| {
+            let _ = seen_tx.send(s.paused);
+            drop(ui_cb.lock().unwrap());
+        })
+        .unwrap();
+        let wait = |want: bool| loop {
+            let paused = seen_rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("status published");
+            if paused == want {
+                break;
+            }
+        };
+        // Pause and resume so the callback is known to run, then let two polls
+        // build an event: closing it on shutdown changes the status, which
+        // is what used to trigger the blocking tray update.
+        handle.commands.send(Command::Pause).unwrap();
+        wait(true);
+        handle.commands.send(Command::Resume).unwrap();
+        wait(false);
+        std::thread::sleep(POLL_INTERVAL * 2 + Duration::from_millis(300));
+
+        let busy_ui = ui.lock().unwrap();
+        assert!(
+            handle.stop(Duration::from_secs(3)),
+            "capture thread hung on shutdown"
+        );
+        drop(busy_ui);
+    }
+
+    #[test]
+    fn stop_reports_a_thread_that_does_not_finish() {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let handle = CaptureHandle {
+            commands: tx,
+            status: Arc::new(Mutex::new(Status::default())),
+            thread: std::thread::spawn(|| std::thread::sleep(Duration::from_secs(2))),
+        };
+        assert!(!handle.stop(Duration::from_millis(100)));
     }
 }

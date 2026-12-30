@@ -13,6 +13,9 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, Wry};
 
+/// How long quitting waits for the capture thread to save open events.
+const SHUTDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// Capture thread handle, taken on exit.
 struct AppState {
     capture: Mutex<Option<CaptureHandle>>,
@@ -116,12 +119,21 @@ fn setup(app: &mut tauri::App<Wry>) -> Result<(), Box<dyn std::error::Error>> {
         Redactor::new(&RedactConfig::default()),
         buffer,
     );
+    // Tray updates are posted to the UI thread instead of made from the
+    // capture thread: menu calls from another thread block until the UI
+    // thread runs them, which deadlocked against the exit handler.
+    let ui = app.handle().clone();
     let handle = capture::spawn(capture, move |s| {
-        let _ = status_item.set_text(status_text(s));
-        let _ = pause_item.set_text(if s.paused {
+        let text = status_text(s);
+        let pause_label = if s.paused {
             "Resume capture"
         } else {
             "Pause capture"
+        };
+        let (status_item, pause_item) = (status_item.clone(), pause_item.clone());
+        let _ = ui.run_on_main_thread(move || {
+            let _ = status_item.set_text(text);
+            let _ = pause_item.set_text(pause_label);
         });
     })?;
     app.manage(AppState {
@@ -156,8 +168,7 @@ fn main() {
                 .unwrap_or_else(|p| p.into_inner())
                 .take();
             if let Some(h) = handle {
-                let _ = h.commands.send(Command::Shutdown);
-                let _ = h.thread.join();
+                h.stop(SHUTDOWN_TIMEOUT);
             }
         }
         _ => {}
