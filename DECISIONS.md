@@ -34,6 +34,7 @@ One line each: date, decision, why. Newest last.
 - 2026-12-27 — Added beyond §8.2: home-directory user names (`/Users/<name>`, `/home/<name>`, `C:\Users\<name>`, and the same in `file://` URLs) become `<USER>`; URL credentials are dropped; `data:` and `javascript:` URLs keep only the scheme. — Editor titles and file URLs carry the OS user name; stricter only, no schema change.
 - 2026-12-27 — An unparseable URL drops its event; `*.bank.com` also blocks `bank.com`; app names match case-insensitively without `.exe`; the default `url_param_allowlist` is empty. — Fail closed: an unparseable URL can't be checked against blocked domains, and search queries can be personal.
 - 2026-12-27 — Unread counters are removed only when followed by whitespace or the end (`Inbox (16,221) - Mail`, `(3) Video`), so `report (2).pdf` keeps its number. A title-only app with an empty title stays empty. — Keeps file names; keeps the missing-permission signal visible.
+- 2026-12-29 — Tray updates from the capture thread are posted to the UI thread (`run_on_main_thread`) instead of made directly; the capture thread does not publish status on shutdown; quitting waits at most 3 s for the capture thread (`CaptureHandle::stop`). — The full-day run hung on Quit: the exit handler waited for the capture thread while the capture thread's tray update waited for the UI thread. Open events were already saved, so no data was lost.
 ## Follow-ups
 
 - SIGTERM (e.g. `launchctl stop`) skips Tauri's exit path, losing the in-memory open event (at most a few minutes). macOS logout/shutdown goes through the normal quit path. Handle signals before Phase 5.
@@ -50,3 +51,4 @@ One line each: date, decision, why. Newest last.
 - Redactor: rows written during Phase 1 testing are still unredacted in the local buffer; the uploader must never send `redacted = 0` rows (the server also rejects them).
 - Redactor: policy fields come from the §7 defaults until the uploader fetches tenant policy.
 - `cargo deny check advisories` reports RUSTSEC-2026-0543 (chrono unmaintained, no vulnerability). CI only gates licenses/bans/sources. Consider moving to `jiff` or `time` (both MIT OR Apache-2.0).
+- The tray app used 66 MB RSS at the end of the 2026-12-29 full-day run, above the ~50 MB budget (§3). The 12 MB figure came from the probe harness, not the tray app. Measure the tray app over a day and trim (e.g. avoid creating the webview until About is opened).
