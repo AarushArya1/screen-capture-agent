@@ -8,3 +8,5 @@ ingest/.venv
 ingest/*.sqlite3
 __pycache__/
 .pytest_cache/
+extension/node_modules/
+extension/dist/

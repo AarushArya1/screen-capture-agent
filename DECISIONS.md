@@ -41,6 +41,11 @@ One line each: date, decision, why. Newest last.
 - 2026-12-29 — Policy filter (`agent/src/policy.rs`) runs between merge and redact: events are clipped to work hours in the device's local time (an away period across two work days is split in two); outside hours or with capture off nothing is polled. `end` at or before `start` means an overnight window. — §5 order of processing; nothing outside hours reaches disk.
 - 2026-12-29 — Policy is cached in the buffer's `meta` table. None stored → §7 defaults; a stored copy that can't be parsed or validated → record nothing and show "Policy unavailable" (fail closed). Validation mirrors the ingest API's limits. — §7 "work with the cached copy if offline"; §12 fail closed.
 - 2026-12-29 — Local times skipped by a daylight-saving change move to the next valid time; repeated times take the earlier instant. — Keeps work-hour boundaries defined on DST days.
+- 2026-12-30 — Browser extension in `extension/`: Manifest V3, TypeScript, no runtime npm packages. Permissions `tabs`, `nativeMessaging`, `alarms` only; no host permissions or content scripts. Reports on tab/focus changes plus a 30 s heartbeat (Chrome's shortest alarm). — §5 browser integration; least privilege.
+- 2026-12-30 — The extension never sends the address, title or audio state of an incognito tab, or of any tab while no browser window has focus; it sends only `incognito: true` / `focused: false`. — Private data never leaves the browser, not even to the local agent (§8.2 rule 1).
+- 2026-12-30 — Extension ↔ agent message format v1 (`hello`, `tab`) defined in `extension/PROTOCOL.md`, including the agent rules for the next step: `incognito: true`, or `focused: false` while the browser is frontmost, drops the browser's window title; state older than 75 s counts as unknown. — Closes the Phase 1 incognito-window gap once the agent side is built; extensions don't see private windows by default.
+- 2026-12-30 — Native messaging host name `com.orcapo.agent`, following the placeholder bundle id. Reconnects back off from 30 s to 10 min. — Changes with the real bundle id.
+- 2026-12-30 — Node license gate is a small script (`tools/check_node_licenses.mjs`) with the §4 allow-list, not `license-checker`. Dev tools: `typescript` 7.1.2 (Apache-2.0), `@types/chrome` 0.3.10, `@types/node` 26.6.12, `@types/har-format`, `undici-types` (MIT). Tests use Node's built-in runner on the TypeScript directly. — No extra dependencies to vet; mirrors the Python gate.
 ## Follow-ups
 
 - SIGTERM (e.g. `launchctl stop`) skips Tauri's exit path, losing the in-memory open event (at most a few minutes). macOS logout/shutdown goes through the normal quit path. Handle signals before Phase 5.
@@ -61,3 +66,6 @@ One line each: date, decision, why. Newest last.
 - Policy: daylight-saving boundaries are handled but only tested with fixed offsets (no tz database in tests). Add a test with a real zone if a DST bug appears in the side-by-side run.
 - Policy: a pause marker is written when the pause ends; if the agent is killed mid-pause, the marker is lost.
 - Policy: refreshing the cached policy from the ingest API (start-up and hourly) comes with the uploader (Phase 3).
+- Extension: pin its ID (a `key` in the manifest, or the store/self-hosted ID) so the native host manifest's `allowed_origins` can name it. Needs a signing key held outside the repo.
+- Extension: no icons yet (Chrome shows a default). Add with the Phase 5 branding/notices work.
+- Extension: tested with fakes only; not yet loaded in a real Chrome or Edge.
