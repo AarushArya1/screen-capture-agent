@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Orcapo Agent",
+  "version": "0.1.0",
+  "description": "Shares the active tab's address and title with the Orcapo agent on this computer. The agent removes personal details before anything is uploaded.",
+  "minimum_chrome_version": "116",
+  "permissions": ["tabs", "nativeMessaging", "alarms"],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  }
+}
