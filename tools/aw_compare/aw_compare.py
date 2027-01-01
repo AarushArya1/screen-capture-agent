@@ -142,6 +142,58 @@ def load_agent(path: Path) -> Timeline:
     return timeline_from_buffer(path)
 
 
+# Same bucket naming as the ingest API's `export-aw` (ingest/.../export.py).
+EXPORT_BUCKETS = {
+    "window": ("aw-watcher-window", TYPE_WINDOW, "aw-watcher-window"),
+    "afk": ("aw-watcher-afk", TYPE_AFK, "aw-watcher-afk"),
+    "web": ("aw-watcher-web-chrome", TYPE_WEB, "aw-watcher-web-chrome"),
+}
+
+
+def export_buffer(path: Path, start: datetime | None = None, end: datetime | None = None) -> dict:
+    """The agent's local buffer as an ActivityWatch-format export, in the same
+    shape the ingest API's `export-aw` produces, so the analysis pipeline can
+    read it before the uploader exists.
+
+    Only redacted events are exported (what the server would receive); pause
+    markers are left out, as in `export-aw`. Events are picked by start time,
+    `start` inclusive and `end` exclusive. The buffer is opened read-only.
+    """
+    uri = f"file:{urllib.parse.quote(str(path.resolve()))}?immutable=1"
+    conn = sqlite3.connect(uri, uri=True)
+    try:
+        row = conn.execute("SELECT value FROM meta WHERE key = 'device_id'").fetchone()
+        rows = conn.execute(
+            "SELECT id, source, timestamp, duration, data FROM events "
+            "WHERE redacted = 1 AND source IN ('window', 'afk', 'web') ORDER BY source, timestamp, id"
+        ).fetchall()
+    finally:
+        conn.close()
+    device = row[0] if row else "local"
+    lo = start.timestamp() if start else float("-inf")
+    hi = end.timestamp() if end else float("inf")
+    buckets: dict[str, dict] = {}
+    for eid, source, ts, dur, data in rows:
+        t = parse_ts(ts)
+        if not (lo <= t < hi):
+            continue
+        prefix, btype, client = EXPORT_BUCKETS[source]
+        bid = f"{prefix}_{device}"
+        b = buckets.get(bid)
+        if b is None:
+            b = buckets[bid] = {
+                "id": bid,
+                "created": ts,
+                "type": btype,
+                "client": client,
+                "hostname": device,
+                "data": {},
+                "events": [],
+            }
+        b["events"].append({"id": eid, "timestamp": ts, "duration": dur, "data": json.loads(data)})
+    return {"buckets": buckets}
+
+
 def fetch_aw(base_url: str, start: datetime | None, end: datetime | None) -> dict:
     """Pull window, AFK and web buckets from a running ActivityWatch."""
     base = base_url.rstrip("/") + "/api/0"
@@ -572,7 +624,7 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="agent buffer.sqlite3 or an export-aw JSON (default: this laptop's buffer)",
     )
-    src = p.add_mutually_exclusive_group(required=True)
+    src = p.add_mutually_exclusive_group()
     src.add_argument("--aw-export", type=Path, help="ActivityWatch export JSON")
     src.add_argument("--aw-url", help="running ActivityWatch, e.g. http://localhost:5600")
     p.add_argument("--start", help="only from this local date/time, e.g. 2027-01-04 or 2027-01-04T08:00")
@@ -594,7 +646,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     p.add_argument("--details", action="store_true", help="list every disagreement")
     p.add_argument("--json", type=Path, help="also write the report as JSON")
+    p.add_argument(
+        "--export-agent",
+        type=Path,
+        metavar="OUT.json",
+        help="write the agent's redacted events as an ActivityWatch-format export (for the analysis pipeline)",
+    )
     a = p.parse_args(argv)
+    if not (a.aw_export or a.aw_url or a.export_agent):
+        p.error("give --aw-export or --aw-url to compare, or --export-agent to export")
 
     tz = ZoneInfo(a.tz) if a.tz else datetime.now().astimezone().tzinfo
     aliases = dict(x.split("=", 1) for x in a.alias)
@@ -607,6 +667,22 @@ def main(argv: list[str] | None = None) -> int:
 
     start, end = local(a.start), local(a.end)
     agent_path = a.agent or default_buffer()
+    if a.export_agent:
+        if agent_path.suffix.lower() == ".json":
+            p.error("--export-agent needs the agent's buffer.sqlite3, not a JSON export")
+        try:
+            out = export_buffer(agent_path, start, end)
+        except (OSError, sqlite3.Error) as e:
+            print(f"aw_compare: cannot read the agent buffer: {e}", file=sys.stderr)
+            return 2
+        a.export_agent.write_text(json.dumps(out, indent=1))
+        counts = ", ".join(
+            f"{b['type']} {len(b['events'])}"
+            for b in sorted(out["buckets"].values(), key=lambda b: b["type"])
+        )
+        print(f"Exported {counts or 'no events'} to {a.export_agent}")
+        if not (a.aw_export or a.aw_url):
+            return 0
     try:
         agent = load_agent(agent_path)
         aw_raw = json.loads(a.aw_export.read_text()) if a.aw_export else fetch_aw(a.aw_url, start, end)

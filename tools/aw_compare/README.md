@@ -37,6 +37,21 @@ host` and `agent has no web event`.
 
 Exit code: 0 if all three checks pass, 1 if any fails, 2 for bad input.
 
+### Running the analysis pipeline on both recordings (a Gate 2 preview)
+
+Export the agent's data for the same day in ActivityWatch's format, then run
+the analysis pipeline on it and on ActivityWatch's own export:
+
+```sh
+python3 tools/aw_compare/aw_compare.py --export-agent agent-day.json --start 2027-01-04 --end 2027-01-05
+```
+
+The file has the same shape as the ingest API's `export-aw`: buckets named by
+`device_id`, only redacted events, no pause markers. Events are picked by start
+time in the local time zone (`--tz` to change it). It holds real titles and
+addresses (redacted), so keep it out of the repository and delete it when done.
+Add `--aw-url` or `--aw-export` to export and compare in one run.
+
 ### Other options
 
 | Option | Use |
