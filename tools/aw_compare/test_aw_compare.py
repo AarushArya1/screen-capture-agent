@@ -305,5 +305,80 @@ class CommandLine(unittest.TestCase):
         self.assertNotIn("secret", text)
 
 
+class ExportAgent(unittest.TestCase):
+    def make_buffer(self, d: Path) -> Path:
+        path = d / "buffer.sqlite3"
+        conn = sqlite3.connect(path)
+        conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        conn.execute("INSERT INTO meta VALUES ('device_id', 'd-synthetic')")
+        conn.execute(
+            "CREATE TABLE events (id INTEGER PRIMARY KEY, source TEXT, timestamp TEXT, duration REAL, data TEXT, redacted INTEGER)"
+        )
+        rows = [
+            ("window", iso(T0), 600.0, json.dumps(win("Synthetic Editor", "notes - <EMAIL>")), 1),
+            ("afk", iso(T0), 600.0, json.dumps(ACTIVE), 1),
+            ("web", iso(T0 + 60), 60.0, json.dumps(web("https://docs.example.com/<ID>")), 1),
+            ("pause", iso(T0 + 600), 120.0, "{}", 1),
+            ("window", iso(T0 - 86400), 60.0, json.dumps(win("Old Unredacted", "raw title")), 0),
+            ("window", iso(T0 + 86400), 60.0, json.dumps(win("Next Day", "t")), 1),
+        ]
+        conn.executemany(
+            "INSERT INTO events (source, timestamp, duration, data, redacted) VALUES (?, ?, ?, ?, ?)", rows
+        )
+        conn.commit()
+        conn.close()
+        return path
+
+    def test_exports_redacted_events_in_the_ingest_shape(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = self.make_buffer(Path(d))
+            before = path.read_bytes()
+            out = awc.export_buffer(path)
+            self.assertEqual(path.read_bytes(), before)
+        b = out["buckets"]
+        self.assertEqual(
+            set(b),
+            {
+                "aw-watcher-window_d-synthetic",
+                "aw-watcher-afk_d-synthetic",
+                "aw-watcher-web-chrome_d-synthetic",
+            },
+        )
+        self.assertEqual(b["aw-watcher-window_d-synthetic"]["type"], "currentwindow")
+        titles = [e["data"]["title"] for e in b["aw-watcher-window_d-synthetic"]["events"]]
+        self.assertNotIn("raw title", titles)  # unredacted rows are never exported
+        self.assertIn("notes - <EMAIL>", titles)
+        self.assertFalse(any("pause" in k for k in b))
+
+    def test_date_range_picks_events_by_start(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = self.make_buffer(Path(d))
+            start = datetime.fromtimestamp(T0, UTC)
+            end = datetime.fromtimestamp(T0 + 3600, UTC)
+            out = awc.export_buffer(path, start, end)
+        apps = [e["data"]["app"] for e in out["buckets"]["aw-watcher-window_d-synthetic"]["events"]]
+        self.assertEqual(apps, ["Synthetic Editor"])
+
+    def test_export_reads_back_as_the_same_timeline(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = self.make_buffer(Path(d))
+            exported = awc.timeline_from_buckets(awc.export_buffer(path))
+            direct = awc.load_agent(path)
+        self.assertEqual(len(exported.afk), len(direct.afk))
+        self.assertEqual(len(exported.web), len(direct.web))
+
+    def test_command_line_export_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = self.make_buffer(Path(d))
+            out = Path(d) / "agent-aw.json"
+            code = awc.main(["--agent", str(path), "--export-agent", str(out), "--tz", "UTC"])
+            self.assertEqual(code, 0)
+            self.assertIn("buckets", json.loads(out.read_text()))
+
+    def test_command_line_needs_something_to_do(self):
+        with self.assertRaises(SystemExit):
+            awc.main(["--tz", "UTC"])
+
+
 if __name__ == "__main__":
     unittest.main()
