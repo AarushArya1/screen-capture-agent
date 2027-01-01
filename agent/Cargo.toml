@@ -33,11 +33,18 @@ thiserror = "2.0.21"
 regex = { version = "1.13.2", default-features = false, features = ["std", "perf", "unicode-perl", "unicode-case"] }
 url = "2.5.9"
 percent-encoding = "2.3.2"
+# Endpoint and framing shared with the native messaging host (same workspace).
+orcapo-native-host = { path = "../native-host" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Title lookup (see collectors/window.rs). Same versions Tauri already uses.
 core-foundation = "0.10.1"
 core-graphics = "0.25.0"
+
+[target.'cfg(windows)'.dependencies]
+# Named pipe server for the browser IPC (collectors/browser_ipc.rs). Same
+# version Tauri already uses; MIT OR Apache-2.0.
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Pipes"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"

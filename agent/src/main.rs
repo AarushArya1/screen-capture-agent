@@ -5,6 +5,7 @@ use std::sync::Mutex;
 
 use orcapo_agent::buffer::Buffer;
 use orcapo_agent::capture::{self, Capture, CaptureHandle, Command, Status};
+use orcapo_agent::collectors::browser_ipc::{self, BrowserFeed};
 use orcapo_agent::collectors::idle::SystemIdleSource;
 use orcapo_agent::collectors::window::SystemWindowSource;
 use orcapo_agent::policy::{self, Inactive};
@@ -129,7 +130,17 @@ fn setup(app: &mut tauri::App<Wry>) -> Result<(), Box<dyn std::error::Error>> {
     // The uploader will refresh the cached policy from the ingest API; until
     // then it is the cached copy, or the §7 defaults if none was stored.
     let policy = policy::load_cached(&buffer);
-    let capture = Capture::new(SystemWindowSource, SystemIdleSource, policy, buffer);
+    let mut capture = Capture::new(SystemWindowSource, SystemIdleSource, policy, buffer);
+    // Browser extension, via the native messaging host (PROTOCOL.md). If the
+    // endpoint can't be opened, capture carries on with window events only.
+    let feed = BrowserFeed::new();
+    match orcapo_native_host::endpoint().and_then(|ep| browser_ipc::listen(feed.clone(), &ep)) {
+        Ok(_) => {
+            tracing::info!("listening for the browser extension");
+            capture = capture.with_browser(feed);
+        }
+        Err(e) => tracing::warn!(error = %e, "browser extension unavailable; window events only"),
+    }
     // Tray updates are posted to the UI thread instead of made from the
     // capture thread: menu calls from another thread block until the UI
     // thread runs them, which deadlocked against the exit handler.

@@ -46,6 +46,13 @@ One line each: date, decision, why. Newest last.
 - 2026-12-30 — Extension ↔ agent message format v1 (`hello`, `tab`) defined in `extension/PROTOCOL.md`, including the agent rules for the next step: `incognito: true`, or `focused: false` while the browser is frontmost, drops the browser's window title; state older than 75 s counts as unknown. — Closes the Phase 1 incognito-window gap once the agent side is built; extensions don't see private windows by default.
 - 2026-12-30 — Native messaging host name `com.orcapo.agent`, following the placeholder bundle id. Reconnects back off from 30 s to 10 min. — Changes with the real bundle id.
 - 2026-12-30 — Node license gate is a small script (`tools/check_node_licenses.mjs`) with the §4 allow-list, not `license-checker`. Dev tools: `typescript` 7.1.2 (Apache-2.0), `@types/chrome` 0.3.10, `@types/node` 26.6.12, `@types/har-format`, `undici-types` (MIT). Tests use Node's built-in runner on the TypeScript directly. — No extra dependencies to vet; mirrors the Python gate.
+- 2026-12-31 — Native messaging host is its own crate (`native-host/`, 353 KB release binary, only `serde_json` as a dependency). Its library holds the endpoint path and framing and is shared with the agent, so both sides always agree. It forwards frames unchanged; if the agent isn't running it drops frames and retries every 5 s (the browser keeps it alive), then replays the latest `hello` after reconnecting. — §5 component 9 ("tiny binary"); the extension's next 30 s heartbeat restores full state.
+- 2026-12-31 — Local IPC: macOS `~/Library/Application Support/com.orcapo.agent/ipc/browser.sock`, folder mode 0700 and socket 0600; Windows `\\.\pipe\com.orcapo.agent.browser.<user>`, inbound only, remote clients rejected, first-instance flag against squatting, default security descriptor (only the creating user, administrators and SYSTEM can write). A second agent on the same endpoint is refused rather than taking it over. — §8.3 "local IPC restricted to the current user"; no TCP.
+- 2026-12-31 — Agent browser rules (`collectors/browser.rs`), applied before merging and only while Chrome or Edge is in front with state under 75 s old: focused + not incognito → `web` event plus the window event; incognito → neither (§8.2 rule 1, drop entirely); `focused: false` → window event kept with an empty title, so time is still counted. Any other case → window event unchanged, no `web` event. `web` events then go through the same merge, policy filter and redactor as window events. — Closes the Phase 1 incognito gap when the extension is installed.
+- 2026-12-31 — The agent validates every message strictly (protocol v1, known browser, known fields only, length limits, valid timestamp) and ignores anything else, counting it. If it ever receives an address or title for a private or unseen window, it discards them. Tab state lives in memory only and is forgotten when the host disconnects. — Defence in depth; the socket is the agent's only new input.
+- 2026-12-31 — Browser detection by foreground app name: "Google Chrome…"/`chrome`, "Microsoft Edge…"/`msedge`. Other Chromium browsers (Brave, Arc, Vivaldi) are not matched, so the extension's state is not applied to them. — §5 scope is Chrome and Edge.
+- 2026-12-31 — Capture on/off stays in the agent only: pause, work hours and the admin's capture-off setting apply to `web` events because they pass through the same capture loop. The extension has no switch of its own. — One control, so pausing the agent also stops browser capture.
+- 2026-12-31 — Windows named-pipe server uses `windows-sys` 0.61.2 directly (MIT OR Apache-2.0, already in the tree via Tauri). — No new crate or license.
 ## Follow-ups
 
 - SIGTERM (e.g. `launchctl stop`) skips Tauri's exit path, losing the in-memory open event (at most a few minutes). macOS logout/shutdown goes through the normal quit path. Handle signals before Phase 5.
@@ -58,7 +65,7 @@ One line each: date, decision, why. Newest last.
 - Ingest: device heartbeat endpoint (extension missing, permission missing) not built yet (§5).
 - Ingest: admin auth is the CLI with database access; a web admin API needs its own auth design.
 - Redactor: names and other free text in titles are not detected on the device (only by the server's Presidio pass). Measure what reaches the server in the Gate 2 benchmark.
-- Redactor: incognito *window* titles (not tab events) are still recorded until the extension reports incognito state.
+- Browser: incognito window titles are still recorded when the extension is not installed, not connected, or its state is stale (over 75 s). The device heartbeat should flag this (§5).
 - Redactor: rows written during Phase 1 testing are still unredacted in the local buffer; the uploader must never send `redacted = 0` rows (the server also rejects them).
 - Redactor: policy fields come from the §7 defaults until the uploader fetches tenant policy.
 - `cargo deny check advisories` reports RUSTSEC-2026-0543 (chrono unmaintained, no vulnerability). CI only gates licenses/bans/sources. Consider moving to `jiff` or `time` (both MIT OR Apache-2.0).
@@ -68,4 +75,7 @@ One line each: date, decision, why. Newest last.
 - Policy: refreshing the cached policy from the ingest API (start-up and hourly) comes with the uploader (Phase 3).
 - Extension: pin its ID (a `key` in the manifest, or the store/self-hosted ID) so the native host manifest's `allowed_origins` can name it. Needs a signing key held outside the repo.
 - Extension: no icons yet (Chrome shows a default). Add with the Phase 5 branding/notices work.
-- Extension: tested with fakes only; not yet loaded in a real Chrome or Edge.
+- Extension: loaded unpacked by Aarush on 2026-12-31; the full extension → host → agent path has not yet been run in a real browser.
+- Native host: registration is by `orcapo-native-host install <extension-id>` for development; the Phase 5 installers must write the manifests (macOS) and registry keys (Windows), with the pinned extension ID.
+- Native host / agent: the Windows pipe path is covered by CI tests only, not yet run on a real Windows machine with a browser.
+- Agent: expose "extension connected" (`BrowserFeed::connected`) in the device heartbeat once that endpoint exists.

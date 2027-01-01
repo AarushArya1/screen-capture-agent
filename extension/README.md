@@ -24,6 +24,8 @@ npm run build       # writes dist/
 To try it: open `chrome://extensions` (or `edge://extensions`), turn on
 Developer mode, choose **Load unpacked**, and pick `extension/dist`. Until the
 native host is installed, the extension retries quietly in the background.
+To connect it to the agent, register the host with the extension's ID (see
+`native-host/README.md`).
 
 The extension ships only its own compiled code; the npm packages are build
 tools, so there is nothing to add to the third-party notices.

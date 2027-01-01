@@ -1,6 +1,9 @@
 //! Capture loop: collect → merge → policy filter → redact → buffer (§5,
 //! "Order of processing").
 //!
+//! - Browser tab state from the extension is combined with the foreground
+//!   window before merging (collectors/browser.rs), so `web` events take the
+//!   same path as window events and private windows are dropped early.
 //! - Outside work hours, or when the admin has turned capture off, nothing is
 //!   polled or stored and the tray says why.
 //! - Pausing records nothing until resumed, then stores one `pause` marker
@@ -19,6 +22,8 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, Utc};
 
 use crate::buffer::Buffer;
+use crate::collectors::browser::combine;
+use crate::collectors::browser_ipc::{BrowserSource, NoBrowser};
 use crate::collectors::{IdleSource, WindowSource};
 use crate::merge::{Merger, Poll};
 use crate::policy::{DeviceZone, Inactive, Policy, PolicyError};
@@ -62,6 +67,8 @@ pub enum Command {
 pub struct Capture<W: WindowSource, I: IdleSource> {
     window: W,
     idle: I,
+    /// Tab state from the browser extension; `NoBrowser` until attached.
+    browser: Box<dyn BrowserSource>,
     merger: Merger,
     /// `None` if it could not be loaded: then nothing is recorded.
     policy: Option<Policy>,
@@ -96,6 +103,7 @@ impl<W: WindowSource, I: IdleSource> Capture<W, I> {
         let mut cap = Capture {
             window,
             idle,
+            browser: Box::new(NoBrowser),
             merger: Merger::new(merge),
             policy,
             redactor: None,
@@ -110,6 +118,12 @@ impl<W: WindowSource, I: IdleSource> Capture<W, I> {
             cap = cap.with_redactor(r);
         }
         cap
+    }
+
+    /// Combine the foreground window with tab state from `browser`.
+    pub fn with_browser(mut self, browser: impl BrowserSource + 'static) -> Self {
+        self.browser = Box::new(browser);
+        self
     }
 
     /// Place work hours in `zone` instead of the OS time zone (tests).
@@ -197,11 +211,15 @@ impl<W: WindowSource, I: IdleSource> Capture<W, I> {
         if self.status.error.as_deref() == Some(ERR_IDLE) {
             self.status.error = None;
         }
-        let window = self.window.active_window();
+        // Browser rules (PROTOCOL.md): add a `web` event for a visible tab;
+        // drop or blank the browser's window event for private windows.
+        let tabs = self.browser.tabs();
+        let (window, web) = combine(self.window.active_window(), &tabs);
         let evs = self.merger.on_poll(Poll {
             at: now,
             idle_seconds,
             window,
+            web,
         });
         self.store(evs);
     }
