@@ -63,6 +63,8 @@ jobs:
           ORCAPO_TEST_DATABASE_URL: postgresql+pg8000://orcapo:orcapo@localhost:5432/ingest_test
       - name: License gate (§4)
         run: uv run python ../tools/check_python_licenses.py orcapo-ingest --allow-file license-exceptions.json
+      - name: aw_compare tests (Gate 1 tool)
+        run: uv run python -m unittest discover -s ../tools/aw_compare -v
 
   extension:
     runs-on: ubuntu-latest
