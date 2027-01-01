@@ -1,0 +1,22 @@
+[package]
+name = "orcapo-native-host"
+description = "Native messaging host: forwards browser extension messages to the Orcapo agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "orcapo_native_host"
+path = "src/lib.rs"
+
+[[bin]]
+name = "orcapo-native-host"
+path = "src/main.rs"
+
+[dependencies]
+# Host manifest JSON and `hello` detection. MIT OR Apache-2.0, already in the tree.
+serde_json = "1.0.157"
+
+[dev-dependencies]
+tempfile = "3.27.0"

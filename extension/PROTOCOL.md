@@ -1,8 +1,9 @@
 # Extension ↔ agent protocol (version 1)
 
 How the browser extension reports tab state to the agent
-(CAPTURE_AGENT_CONTEXT.md §5, "Browser integration"). The extension side is
-built; the native host and the agent side come next.
+(CAPTURE_AGENT_CONTEXT.md §5, "Browser integration"). All three parts are
+built: the extension (`extension/`), the native host (`native-host/`) and the
+agent side (`agent/src/collectors/browser.rs`, `browser_ipc.rs`).
 
 ```
 extension ──native messaging──► native host ──Unix socket / named pipe──► agent core
@@ -15,8 +16,15 @@ extension ──native messaging──► native host ──Unix socket / named 
 - Chrome starts the host and writes each message to its stdin as UTF-8 JSON,
   prefixed with its length as a 32-bit unsigned integer in native byte
   order. The host never needs to reply.
-- The host forwards each message unchanged to the agent over a socket or pipe
-  that only the current user can open. No TCP ports.
+- The host forwards each message unchanged, in the same framing, to the agent
+  over a socket or pipe that only the current user can write to. No TCP ports.
+  - macOS: `~/Library/Application Support/com.orcapo.agent/ipc/browser.sock`
+    (folder 0700, socket 0600).
+  - Windows: `\\.\pipe\com.orcapo.agent.browser.<user>` (inbound only, no
+    remote clients).
+- If the agent isn't running, the host drops messages and retries every 5 s,
+  so the browser keeps it running. After reconnecting it sends the latest
+  `hello` first.
 - If the host is missing or exits, the extension retries after 30 s, doubling
   up to 10 minutes. After reconnecting it sends `hello` and the full state.
 
@@ -58,7 +66,7 @@ title or audio changed, tab opened or closed, window focus changed) and every
 The extension never sends the address or title of a private tab, and nothing
 about a tab while no browser window has focus.
 
-## What the agent must do (for the next step)
+## What the agent does
 
 - **Web events.** While the browser is the foreground app and the latest
   `tab` message has `focused: true` and `incognito: false`, record a `web`

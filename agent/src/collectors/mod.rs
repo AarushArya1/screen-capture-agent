@@ -3,6 +3,8 @@
 //! Platform code sits behind the `WindowSource` and `IdleSource` traits so
 //! macOS, Windows and test fakes share the same pipeline (§12).
 
+pub mod browser;
+pub mod browser_ipc;
 pub mod idle;
 pub mod window;
 

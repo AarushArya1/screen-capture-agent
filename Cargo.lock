@@ -2685,6 +2685,7 @@ dependencies = [
  "chrono",
  "core-foundation 0.10.1",
  "core-graphics 0.25.0",
+ "orcapo-native-host",
  "percent-encoding",
  "regex",
  "rusqlite",
@@ -2699,6 +2700,15 @@ dependencies = [
  "url",
  "user-idle",
  "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "orcapo-native-host"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

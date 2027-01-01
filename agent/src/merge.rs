@@ -1,7 +1,9 @@
 //! Heartbeat merger (CAPTURE_AGENT_CONTEXT.md §6.3).
 //!
-//! Turns 1-second polls into events. Two streams are tracked:
+//! Turns 1-second polls into events. Three streams are tracked:
 //! - `window`: foreground app + title, gated by idle state, with flicker removal;
+//! - `web`: the browser's active tab while a browser is in front, handled
+//!   exactly like `window` (gated by idle, closed on switches and gaps);
 //! - `afk`: `afk` / `not-afk` status.
 //!
 //! Events are only released once they can no longer change. A window event
@@ -10,7 +12,7 @@
 
 use chrono::{DateTime, Duration, Utc};
 
-use crate::schema::{AfkData, AfkStatus, EventData, LocalEvent, WindowData};
+use crate::schema::{AfkData, AfkStatus, EventData, LocalEvent, WebData, WindowData};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MergeConfig {
@@ -41,6 +43,9 @@ pub struct Poll {
     pub idle_seconds: f64,
     /// Foreground window, or `None` if there is none (locked screen, error).
     pub window: Option<WindowData>,
+    /// Active browser tab, only while a browser is in front and its extension
+    /// reports a visible, non-private tab (collectors/browser.rs).
+    pub web: Option<WebData>,
 }
 
 #[derive(Debug, Clone)]
@@ -148,6 +153,7 @@ impl WindowStream {
 pub struct Merger {
     cfg: MergeConfig,
     window: WindowStream,
+    web: WindowStream,
     afk: Option<Open>,
     last_poll: Option<DateTime<Utc>>,
     last_input: Option<DateTime<Utc>>,
@@ -159,6 +165,7 @@ impl Merger {
         Merger {
             cfg,
             window: WindowStream::default(),
+            web: WindowStream::default(),
             afk: None,
             last_poll: None,
             last_input: None,
@@ -215,8 +222,10 @@ impl Merger {
                 });
                 match status {
                     AfkStatus::Afk => {
-                        self.window.truncate_and_close(boundary);
-                        self.window.release(boundary, true, &mut out);
+                        for st in [&mut self.window, &mut self.web] {
+                            st.truncate_and_close(boundary);
+                            st.release(boundary, true, &mut out);
+                        }
                     }
                     AfkStatus::NotAfk => resumed_at = Some(boundary),
                 }
@@ -230,21 +239,21 @@ impl Merger {
             }
         }
 
-        // Window stream, only while the user is active.
+        // Window and web streams, only while the user is active.
         if status == AfkStatus::NotAfk {
-            match p.window {
-                Some(w) => {
-                    let start = resumed_at.unwrap_or(p.at);
-                    self.window.heartbeat(
-                        EventData::Window(w),
-                        p.at,
-                        start,
-                        self.cfg.min_duration_s,
-                    )
+            let start = resumed_at.unwrap_or(p.at);
+            let min = self.cfg.min_duration_s;
+            let polls = [
+                (&mut self.window, p.window.map(EventData::Window)),
+                (&mut self.web, p.web.map(EventData::Web)),
+            ];
+            for (st, data) in polls {
+                match data {
+                    Some(d) => st.heartbeat(d, p.at, start, min),
+                    None => st.close_open(p.at),
                 }
-                None => self.window.close_open(p.at),
+                st.release(input, false, &mut out);
             }
-            self.window.release(input, false, &mut out);
         }
         out
     }
@@ -256,8 +265,10 @@ impl Merger {
         let (Some(lp), Some(input)) = (self.last_poll, self.last_input) else {
             return out;
         };
-        self.window.truncate_and_close(input);
-        self.window.release(input, true, &mut out);
+        for st in [&mut self.window, &mut self.web] {
+            st.truncate_and_close(input);
+            st.release(input, true, &mut out);
+        }
         if let Some(o) = self.afk.take() {
             // Away stays away until the last poll; active ends at last input.
             let end = match o.data {
@@ -299,6 +310,7 @@ mod tests {
             at: t0() + Duration::seconds(sec),
             idle_seconds: idle,
             window,
+            web: None,
         }
     }
 
@@ -388,18 +400,21 @@ mod tests {
                 at: at(ms),
                 idle_seconds: 0.0,
                 window: w("Editor", "a"),
+                web: None,
             }));
         }
         out.extend(m.on_poll(Poll {
             at: at(10_500),
             idle_seconds: 0.0,
             window: w("Browser", "b"),
+            web: None,
         }));
         for ms in (11_000..=15_000).step_by(500) {
             out.extend(m.on_poll(Poll {
                 at: at(ms),
                 idle_seconds: 0.0,
                 window: w("Editor", "a"),
+                web: None,
             }));
         }
         out.extend(m.close_all());
@@ -416,18 +431,21 @@ mod tests {
                 at: at(ms),
                 idle_seconds: 0.0,
                 window: w("Editor", "a"),
+                web: None,
             }));
         }
         out.extend(m.on_poll(Poll {
             at: at(3_500),
             idle_seconds: 0.0,
             window: w("Browser", "b"),
+            web: None,
         }));
         for ms in (4_000..=6_000).step_by(500) {
             out.extend(m.on_poll(Poll {
                 at: at(ms),
                 idle_seconds: 0.0,
                 window: w("Terminal", "c"),
+                web: None,
             }));
         }
         out.extend(m.close_all());
@@ -549,6 +567,108 @@ mod tests {
         assert_eq!(
             windows(&out),
             vec![("Editor".into(), 0, 3.0), ("Editor".into(), 5, 1.0)]
+        );
+    }
+
+    fn web(url: &str) -> Option<WebData> {
+        Some(WebData {
+            url: url.into(),
+            title: "t".into(),
+            incognito: false,
+            audible: false,
+            tab_count: 1,
+            browser: "chrome".into(),
+        })
+    }
+
+    fn webs(evs: &[LocalEvent]) -> Vec<(String, i64, f64)> {
+        let mut v: Vec<_> = evs
+            .iter()
+            .filter_map(|e| match &e.data {
+                EventData::Web(d) => Some((
+                    d.url.clone(),
+                    (e.timestamp - t0()).num_seconds(),
+                    e.duration,
+                )),
+                _ => None,
+            })
+            .collect();
+        v.sort_by_key(|x| x.1);
+        v
+    }
+
+    /// (second, idle, web) polls with Chrome in front, then close everything.
+    fn run_web(script: &[(i64, f64, Option<WebData>)]) -> Vec<LocalEvent> {
+        let mut m = Merger::new(MergeConfig::default());
+        let mut out = Vec::new();
+        for (s, idle, wb) in script {
+            let mut p = poll(*s, *idle, w("Google Chrome", "t"));
+            p.web = wb.clone();
+            out.extend(m.on_poll(p));
+        }
+        out.extend(m.close_all());
+        out
+    }
+
+    #[test]
+    fn web_polls_merge_and_split_on_url_change() {
+        let out = run_web(&[
+            (0, 0.0, web("https://a.example/")),
+            (1, 0.0, web("https://a.example/")),
+            (2, 0.0, web("https://a.example/")),
+            (3, 0.0, web("https://b.example/")),
+            (4, 0.0, web("https://b.example/")),
+            (5, 0.0, web("https://b.example/")),
+        ]);
+        assert_eq!(
+            webs(&out),
+            vec![
+                ("https://a.example/".into(), 0, 3.0),
+                ("https://b.example/".into(), 3, 2.0)
+            ]
+        );
+        // The window stream is unaffected.
+        assert_eq!(windows(&out), vec![("Google Chrome".into(), 0, 5.0)]);
+    }
+
+    #[test]
+    fn web_event_ends_when_the_browser_leaves_the_front() {
+        let out = run_web(&[
+            (0, 0.0, web("https://a.example/")),
+            (1, 0.0, web("https://a.example/")),
+            (2, 0.0, web("https://a.example/")),
+            (3, 0.0, None),
+            (4, 0.0, None),
+        ]);
+        assert_eq!(webs(&out), vec![("https://a.example/".into(), 0, 3.0)]);
+    }
+
+    #[test]
+    fn idle_closes_web_event_at_last_input() {
+        let mut script = Vec::new();
+        for s in 0..=200 {
+            let idle = if s <= 10 { 0.0 } else { (s - 10) as f64 };
+            script.push((s, idle, web("https://a.example/")));
+        }
+        let out = run_web(&script);
+        assert_eq!(webs(&out), vec![("https://a.example/".into(), 0, 10.0)]);
+    }
+
+    #[test]
+    fn sleep_gap_closes_web_event() {
+        let out = run_web(&[
+            (0, 0.0, web("https://a.example/")),
+            (1, 0.0, web("https://a.example/")),
+            (2, 0.0, web("https://a.example/")),
+            (600, 0.0, web("https://a.example/")),
+            (601, 0.0, web("https://a.example/")),
+        ]);
+        assert_eq!(
+            webs(&out),
+            vec![
+                ("https://a.example/".into(), 0, 2.0),
+                ("https://a.example/".into(), 600, 1.0)
+            ]
         );
     }
 
