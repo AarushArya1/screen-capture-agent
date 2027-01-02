@@ -14,6 +14,13 @@ path = "src/lib.rs"
 name = "orcapo-agent"
 path = "src/main.rs"
 
+[features]
+# Developer builds only: record at every hour of every day, ignoring the
+# policy's work hours (for running Gate 1 on a weekend). Never enable this
+# in a build given to employees. `cargo run --release -p orcapo-agent
+# --features dev-all-hours`
+dev-all-hours = []
+
 [build-dependencies]
 tauri-build = { version = "=2.8.0", features = [] }
 

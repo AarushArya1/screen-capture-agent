@@ -37,6 +37,10 @@ host` and `agent has no web event`.
    `buffer.sqlite3-wal`, and never changes the agent's files. Add
    `--details` to list every disagreement, and `--json report.json` to save it.
 
+For a day recorded with the developer override (`--features dev-all-hours`,
+e.g. on a weekend), add `--hours all` so no minutes are skipped as outside
+work hours.
+
 Exit code: 0 if all three checks pass, 1 if any fails, 2 for bad input.
 
 ### Running the analysis pipeline on both recordings (a Gate 2 preview)

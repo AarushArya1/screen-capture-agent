@@ -230,6 +230,27 @@ impl Policy {
         out
     }
 
+    /// This policy with work hours widened to every hour of every day.
+    /// Everything else still applies: capture off, pause, redaction, block
+    /// lists. Only used by developer builds (`--features dev-all-hours`),
+    /// so a Gate 1 day can run on a weekend or in the evening.
+    pub fn recording_all_hours(mut self) -> Self {
+        self.work_hours = WorkHours {
+            days: vec![
+                Day::Mon,
+                Day::Tue,
+                Day::Wed,
+                Day::Thu,
+                Day::Fri,
+                Day::Sat,
+                Day::Sun,
+            ],
+            start: "00:00".into(),
+            end: "00:00".into(),
+        };
+        self
+    }
+
     /// Whether recording is allowed at `at`.
     pub fn capturing_at(&self, at: DateTime<Utc>, zone: &DeviceZone) -> bool {
         !self
@@ -546,5 +567,30 @@ mod tests {
         assert_eq!(load_cached(&b).unwrap(), p);
         b.set_meta_value(POLICY_KEY, "{not json").unwrap();
         assert!(load_cached(&b).is_err());
+    }
+
+    #[test]
+    fn recording_all_hours_covers_weekends_and_nights_only() {
+        // 2027-01-02 is a Saturday.
+        let sat = |h, m| Utc.with_ymd_and_hms(2027, 1, 2, h, m, 0).unwrap();
+        let base = Policy::default();
+        assert!(!base.capturing_at(sat(14, 0), &UTC));
+        let dev = base.clone().recording_all_hours();
+        dev.validate().unwrap();
+        for (h, m) in [(0, 0), (3, 0), (14, 0), (19, 30), (23, 59)] {
+            assert!(dev.capturing_at(sat(h, m), &UTC), "{h}:{m}");
+        }
+        // Only the work hours change.
+        assert_eq!(
+            Policy {
+                work_hours: base.work_hours.clone(),
+                ..dev.clone()
+            },
+            base
+        );
+        // Capture turned off by the organization still wins.
+        let mut off = base.clone();
+        off.capture_enabled = false;
+        assert!(!off.recording_all_hours().capturing_at(sat(14, 0), &UTC));
     }
 }
