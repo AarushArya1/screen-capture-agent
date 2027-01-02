@@ -32,7 +32,9 @@ host` and `agent has no web event`.
    ```sh
    python3 tools/aw_compare/aw_compare.py --aw-url http://localhost:5600 --start 2027-01-04 --end 2027-01-05
    ```
-   The agent's buffer on this laptop is read by default (read-only). Add
+   The agent's buffer on this laptop is read by default. The tool reads a
+   temporary copy of it, including recent events still in
+   `buffer.sqlite3-wal`, and never changes the agent's files. Add
    `--details` to list every disagreement, and `--json report.json` to save it.
 
 Exit code: 0 if all three checks pass, 1 if any fails, 2 for bad input.

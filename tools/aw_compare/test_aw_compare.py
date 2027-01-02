@@ -265,6 +265,45 @@ class Loading(unittest.TestCase):
             self.assertEqual(t.pause[0].end - t.pause[0].start, 120.0)
             self.assertEqual(path.read_bytes(), before)
 
+    def test_reads_events_still_in_the_wal(self):
+        # Regression: the first Gate 1 run opened the buffer with immutable=1,
+        # which skips buffer.sqlite3-wal and silently lost the end of the day.
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "buffer.sqlite3"
+            writer = sqlite3.connect(path)
+            writer.execute("PRAGMA journal_mode=WAL")
+            writer.execute("PRAGMA wal_autocheckpoint=0")
+            writer.execute(
+                "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)"
+            )
+            writer.execute(
+                "CREATE TABLE events (id INTEGER PRIMARY KEY, source TEXT, timestamp TEXT, duration REAL, data TEXT, redacted INTEGER)"
+            )
+            writer.execute("INSERT INTO meta VALUES ('device_id', 'dev-synthetic')")
+            writer.commit()
+            writer.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            # These rows stay in the WAL: the writer is still open, no checkpoint.
+            writer.executemany(
+                "INSERT INTO events (source, timestamp, duration, data, redacted) VALUES (?, ?, ?, ?, 1)",
+                [
+                    ("window", iso(T0), 600.0, json.dumps(win("Synthetic Editor"))),
+                    ("afk", iso(T0), 600.0, json.dumps(ACTIVE)),
+                ],
+            )
+            writer.commit()
+            wal = Path(str(path) + "-wal")
+            self.assertGreater(wal.stat().st_size, 0)
+            before = (path.read_bytes(), wal.read_bytes())
+            try:
+                t = awc.load_agent(path)
+                exported = awc.export_buffer(path)
+                self.assertEqual((path.read_bytes(), wal.read_bytes()), before)
+            finally:
+                writer.close()
+            self.assertEqual((len(t.window), len(t.afk)), (1, 1))
+            self.assertEqual(sum(len(b["events"]) for b in exported["buckets"].values()), 2)
+            self.assertFalse(any(Path(d).glob("aw_compare-*")))
+
     def test_ignores_unknown_buckets_and_bad_events(self):
         x = session()
         x["buckets"]["aw-watcher-window_host"]["events"].append(

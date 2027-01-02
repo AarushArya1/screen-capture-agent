@@ -31,9 +31,12 @@ data format; no ActivityWatch code is used (§4).
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
+import shutil
 import sqlite3
 import sys
+import tempfile
 import urllib.parse
 import urllib.request
 from collections import Counter, defaultdict
@@ -119,14 +122,36 @@ def timeline_from_buckets(export: dict) -> Timeline:
     return t
 
 
+@contextlib.contextmanager
+def _buffer_snapshot(path: Path):
+    """Yield the path of a private copy of the agent's buffer.
+
+    The agent keeps the buffer in WAL mode, so recent events can sit in
+    `buffer.sqlite3-wal` until SQLite checkpoints them. Opening the live file
+    with `immutable=1` skips that file and silently misses those events (the
+    first Gate 1 run lost the last hour of the day this way), and a plain
+    read-only open can fail when the `-shm` file is missing. Copying the
+    database and its WAL into a temporary folder reads everything and never
+    touches the agent's files. Run it after quitting the agent.
+    """
+    src = path.resolve()
+    with tempfile.TemporaryDirectory(prefix="aw_compare-") as tmp:
+        dst = Path(tmp) / src.name
+        shutil.copyfile(src, dst)
+        wal = src.with_name(src.name + "-wal")
+        if wal.exists():
+            shutil.copyfile(wal, dst.with_name(dst.name + "-wal"))
+        yield str(dst)
+
+
 def timeline_from_buffer(path: Path) -> Timeline:
     """Read the agent's local buffer without modifying it."""
-    uri = f"file:{urllib.parse.quote(str(path.resolve()))}?immutable=1"
-    conn = sqlite3.connect(uri, uri=True)
-    try:
-        rows = conn.execute("SELECT source, timestamp, duration, data FROM events").fetchall()
-    finally:
-        conn.close()
+    with _buffer_snapshot(path) as snap:
+        conn = sqlite3.connect(snap)
+        try:
+            rows = conn.execute("SELECT source, timestamp, duration, data FROM events").fetchall()
+        finally:
+            conn.close()
     t = Timeline()
     for source, ts, dur, data in rows:
         e = _ev({"timestamp": ts, "duration": dur, "data": data})
@@ -159,16 +184,16 @@ def export_buffer(path: Path, start: datetime | None = None, end: datetime | Non
     markers are left out, as in `export-aw`. Events are picked by start time,
     `start` inclusive and `end` exclusive. The buffer is opened read-only.
     """
-    uri = f"file:{urllib.parse.quote(str(path.resolve()))}?immutable=1"
-    conn = sqlite3.connect(uri, uri=True)
-    try:
-        row = conn.execute("SELECT value FROM meta WHERE key = 'device_id'").fetchone()
-        rows = conn.execute(
-            "SELECT id, source, timestamp, duration, data FROM events "
-            "WHERE redacted = 1 AND source IN ('window', 'afk', 'web') ORDER BY source, timestamp, id"
-        ).fetchall()
-    finally:
-        conn.close()
+    with _buffer_snapshot(path) as snap:
+        conn = sqlite3.connect(snap)
+        try:
+            row = conn.execute("SELECT value FROM meta WHERE key = 'device_id'").fetchone()
+            rows = conn.execute(
+                "SELECT id, source, timestamp, duration, data FROM events "
+                "WHERE redacted = 1 AND source IN ('window', 'afk', 'web') ORDER BY source, timestamp, id"
+            ).fetchall()
+        finally:
+            conn.close()
     device = row[0] if row else "local"
     lo = start.timestamp() if start else float("-inf")
     hi = end.timestamp() if end else float("inf")

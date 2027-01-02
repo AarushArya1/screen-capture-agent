@@ -58,6 +58,7 @@ One line each: date, decision, why. Newest last.
 - 2027-01-01 — Windows process names ActivityWatch reports (`chrome.exe`, `msedge.exe`) map to the agent's names; other apps compare lowercased without `.exe`, with `--alias` for the rest. — The two agents name Windows apps differently.
 - 2027-01-01 — The report prints app names and URL hosts only, never titles or full URLs. — Reports of a real day can be shared for review with less exposure (§8).
 - 2027-01-01 — `aw_compare --export-agent` writes the local buffer as an ActivityWatch-format export in the same shape as the ingest API's `export-aw` (buckets by `device_id`, redacted rows only, no pause markers). — Lets the analysis pipeline run on agent data before the uploader exists (a Gate 2 preview), through a file, so no pipeline code (PM4Py is AGPL) touches the agent or the API.
+- 2027-01-01 — `aw_compare` reads the agent's buffer from a private copy of `buffer.sqlite3` and its `-wal` file in a temporary folder, not with `immutable=1`. — `immutable=1` skips the WAL, where SQLite keeps recent writes until a checkpoint; the first Gate 1 run silently lost the last hour of the day (window events stopped at 17:45 instead of 18:52). The copy never touches the agent's files; run the tool after quitting the agent.
 ## Follow-ups
 
 - SIGTERM (e.g. `launchctl stop`) skips Tauri's exit path, losing the in-memory open event (at most a few minutes). macOS logout/shutdown goes through the normal quit path. Handle signals before Phase 5.
