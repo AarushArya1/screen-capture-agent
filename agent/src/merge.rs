@@ -6,6 +6,11 @@
 //!   exactly like `window` (gated by idle, closed on switches and gaps);
 //! - `afk`: `afk` / `not-afk` status.
 //!
+//! A gap of at least `SLEEP_GAP_MIN_S` between polls (the laptop slept, or
+//! the agent could not run) is stored as away time, from the last input to
+//! the first poll after the gap, as ActivityWatch records sleep. Shorter
+//! stalls just break the current events.
+//!
 //! Events are only released once they can no longer change. A window event
 //! that ends after the last input time is held back, because if the user turns
 //! out to be idle it gets truncated to the last input time.
@@ -13,6 +18,9 @@
 use chrono::{DateTime, Duration, Utc};
 
 use crate::schema::{AfkData, AfkStatus, EventData, LocalEvent, WebData, WindowData};
+
+/// Gaps between polls at least this long count as away time (seconds).
+pub const SLEEP_GAP_MIN_S: f64 = 10.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MergeConfig {
@@ -184,7 +192,7 @@ impl Merger {
         if let Some(lp) = self.last_poll {
             let gap = secs(p.at - lp);
             if !(0.0..=self.cfg.merge_window_s).contains(&gap) {
-                out.extend(self.close_all());
+                out.extend(self.close_all_at(p.at));
             }
         }
         let session_start = *self.session_start.get_or_insert(p.at);
@@ -258,9 +266,24 @@ impl Merger {
         out
     }
 
-    /// Close every open event at the last known active time: on sleep, lock,
-    /// pause, shutdown, or a gap between polls.
+    /// Close every open event at the last known active time: on lock,
+    /// pause or shutdown.
     pub fn close_all(&mut self) -> Vec<LocalEvent> {
+        self.close_all_until(None)
+    }
+
+    /// Like `close_all`, at `now`: if no poll has been seen for at least
+    /// `SLEEP_GAP_MIN_S` (the laptop slept), the time up to `now` is stored
+    /// as away. Used after a gap between polls, and when capture stops for
+    /// work hours on the first poll after waking.
+    pub fn close_all_at(&mut self, now: DateTime<Utc>) -> Vec<LocalEvent> {
+        let slept = self
+            .last_poll
+            .is_some_and(|lp| secs(now - lp) >= SLEEP_GAP_MIN_S);
+        self.close_all_until(slept.then_some(now))
+    }
+
+    fn close_all_until(&mut self, away_until: Option<DateTime<Utc>>) -> Vec<LocalEvent> {
         let mut out = Vec::new();
         let (Some(lp), Some(input)) = (self.last_poll, self.last_input) else {
             return out;
@@ -270,17 +293,29 @@ impl Merger {
             st.release(input, true, &mut out);
         }
         if let Some(o) = self.afk.take() {
-            // Away stays away until the last poll; active ends at last input.
-            let end = match o.data {
+            let away = matches!(
+                o.data,
                 EventData::Afk(AfkData {
-                    status: AfkStatus::Afk,
-                }) => lp,
-                _ => input,
+                    status: AfkStatus::Afk
+                })
+            );
+            // Away stays away until the last poll (or through a sleep);
+            // active ends at last input, and a sleep after it is away.
+            let mut evs = if away {
+                vec![closed(o.start, away_until.unwrap_or(lp), o.data)]
+            } else {
+                vec![closed(o.start, input, o.data)]
             };
-            let ev = closed(o.start, end, o.data);
-            if ev.duration > 0.0 {
-                out.push(ev);
+            if let (false, Some(until)) = (away, away_until) {
+                evs.push(closed(
+                    input,
+                    until,
+                    EventData::Afk(AfkData {
+                        status: AfkStatus::Afk,
+                    }),
+                ));
             }
+            out.extend(evs.into_iter().filter(|e| e.duration > 0.0));
         }
         self.last_poll = None;
         self.last_input = None;
@@ -528,11 +563,78 @@ mod tests {
             windows(&out),
             vec![("Editor".into(), 0, 5.0), ("Editor".into(), 3605, 5.0)]
         );
+        // The sleep itself is away time, as ActivityWatch records it
+        // (Gate 1 run, 2027-01-01).
         let a = afks(&out);
         assert_eq!(
             a,
-            vec![(AfkStatus::NotAfk, 0, 5.0), (AfkStatus::NotAfk, 3605, 5.0)]
+            vec![
+                (AfkStatus::NotAfk, 0, 5.0),
+                (AfkStatus::Afk, 5, 3600.0),
+                (AfkStatus::NotAfk, 3605, 5.0)
+            ]
         );
+    }
+
+    #[test]
+    fn sleep_gap_away_starts_at_last_input() {
+        // Reading for 30 s with no input, then the lid closes for 10 minutes.
+        let mut script: Vec<_> = (0..=10).map(|s| (s, 0.0, w("Editor", "a"))).collect();
+        script.extend((11..=40).map(|s| (s, (s - 10) as f64, w("Editor", "a"))));
+        script.extend((640..=645).map(|s| (s, 0.0, w("Editor", "a"))));
+        let out = run(&script);
+        assert_eq!(
+            afks(&out),
+            vec![
+                (AfkStatus::NotAfk, 0, 10.0),
+                (AfkStatus::Afk, 10, 630.0),
+                (AfkStatus::NotAfk, 640, 5.0)
+            ]
+        );
+    }
+
+    #[test]
+    fn sleep_while_already_away_extends_the_away_event() {
+        let mut script: Vec<_> = (0..=10).map(|s| (s, 0.0, w("Editor", "a"))).collect();
+        // Away from second 10 (idle passes 180 s at second 190).
+        script.extend((11..=200).map(|s| (s, (s - 10) as f64, w("Editor", "a"))));
+        // Lid closes at 200, opens at 3600.
+        script.extend((3600..=3605).map(|s| (s, 0.0, w("Editor", "a"))));
+        let out = run(&script);
+        assert_eq!(
+            afks(&out),
+            vec![
+                (AfkStatus::NotAfk, 0, 10.0),
+                (AfkStatus::Afk, 10, 3590.0),
+                (AfkStatus::NotAfk, 3600, 5.0)
+            ]
+        );
+    }
+
+    #[test]
+    fn short_stall_is_not_away() {
+        let mut script: Vec<_> = (0..=5).map(|s| (s, 0.0, w("Editor", "a"))).collect();
+        script.extend((9..=12).map(|s| (s, 0.0, w("Editor", "a"))));
+        let out = run(&script);
+        assert!(afks(&out).iter().all(|a| a.0 == AfkStatus::NotAfk));
+    }
+
+    #[test]
+    fn close_all_at_counts_a_sleep_before_it_as_away() {
+        let mut m = Merger::new(MergeConfig::default());
+        for s in 0..=5 {
+            m.on_poll(poll(s, 0.0, w("Editor", "a")));
+        }
+        let out = m.close_all_at(t0() + Duration::seconds(3600));
+        assert!(afks(&out).contains(&(AfkStatus::Afk, 5, 3595.0)));
+
+        // No gap before it: nothing extra.
+        let mut m = Merger::new(MergeConfig::default());
+        for s in 0..=5 {
+            m.on_poll(poll(s, 0.0, w("Editor", "a")));
+        }
+        let out = m.close_all_at(t0() + Duration::seconds(6));
+        assert_eq!(afks(&out), vec![(AfkStatus::NotAfk, 0, 5.0)]);
     }
 
     #[test]
@@ -542,6 +644,7 @@ mod tests {
         let out = run(&script);
         assert_eq!(windows(&out).len(), 2);
         assert!(out.iter().all(|e| e.duration >= 0.0));
+        assert!(afks(&out).iter().all(|a| a.0 == AfkStatus::NotAfk));
     }
 
     #[test]

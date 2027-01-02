@@ -183,7 +183,9 @@ impl<W: WindowSource, I: IdleSource> Capture<W, I> {
         if inactive.is_some() {
             if self.status.inactive.is_none() {
                 tracing::info!(reason = ?inactive, "not recording");
-                let evs = self.merger.close_all();
+                // If the laptop slept past the end of work hours, the sleep
+                // is away time; the policy filter cuts it at the boundary.
+                let evs = self.merger.close_all_at(now);
                 self.store(evs);
             }
             self.status.inactive = inactive;
