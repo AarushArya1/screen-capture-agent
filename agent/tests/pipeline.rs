@@ -241,6 +241,76 @@ fn nothing_is_recorded_outside_work_hours() {
         .any(|e| e.timestamp >= morning && matches!(e.data, EventData::Window(_))));
 }
 
+fn afk_spans(evs: &[LocalEvent]) -> Vec<(AfkStatus, DateTime<Utc>, DateTime<Utc>)> {
+    let mut v: Vec<_> = evs
+        .iter()
+        .filter_map(|e| match &e.data {
+            EventData::Afk(a) => Some((a.status, e.timestamp, e.end())),
+            _ => None,
+        })
+        .collect();
+    v.sort_by_key(|x| x.1);
+    v
+}
+
+#[test]
+fn a_sleep_during_work_hours_is_stored_as_away() {
+    let mut cap = capture(
+        [win("Synthetic Editor", "a")],
+        [0.0],
+        Policy::default(),
+        Buffer::open_in_memory().unwrap(),
+    );
+    for s in 0..60 {
+        cap.tick(t0() + Duration::seconds(s));
+    }
+    // Lid closed for 20 minutes: no ticks.
+    for s in 1260..1320 {
+        cap.tick(t0() + Duration::seconds(s));
+    }
+    cap.shutdown(t0() + Duration::seconds(1320));
+    let away: Vec<_> = afk_spans(&stored(&cap))
+        .into_iter()
+        .filter(|a| a.0 == AfkStatus::Afk)
+        .collect();
+    assert_eq!(
+        away,
+        vec![(
+            AfkStatus::Afk,
+            t0() + Duration::seconds(59),
+            t0() + Duration::seconds(1260)
+        )]
+    );
+}
+
+#[test]
+fn a_sleep_past_the_end_of_work_hours_is_away_until_then() {
+    // Lid closes at 18:52 and opens at 21:52: away 18:52-19:00 only.
+    let close = Utc.with_ymd_and_hms(2026, 6, 1, 18, 50, 0).unwrap();
+    let mut cap = capture(
+        [win("Synthetic Editor", "a")],
+        [0.0],
+        Policy::default(),
+        Buffer::open_in_memory().unwrap(),
+    );
+    for s in 0..=120 {
+        cap.tick(close + Duration::seconds(s));
+    }
+    let wake = Utc.with_ymd_and_hms(2026, 6, 1, 21, 52, 0).unwrap();
+    for s in 0..5 {
+        cap.tick(wake + Duration::seconds(s));
+    }
+    assert_eq!(cap.status().inactive, Some(Inactive::OutsideWorkHours));
+    cap.shutdown(wake + Duration::seconds(5));
+    let seven_pm = Utc.with_ymd_and_hms(2026, 6, 1, 19, 0, 0).unwrap();
+    let evs = stored(&cap);
+    assert!(evs.iter().all(|e| e.end() <= seven_pm));
+    assert_eq!(
+        afk_spans(&evs).last(),
+        Some(&(AfkStatus::Afk, close + Duration::seconds(120), seven_pm))
+    );
+}
+
 #[test]
 fn nothing_is_recorded_when_capture_is_turned_off() {
     let policy = Policy {
