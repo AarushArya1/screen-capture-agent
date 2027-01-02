@@ -48,6 +48,9 @@ fn status_text(s: &Status) -> String {
     if s.titles_permitted == Some(false) {
         return "Recording apps only (titles need Screen Recording permission)".into();
     }
+    if cfg!(feature = "dev-all-hours") {
+        return "Capture on (developer build: all hours)".into();
+    }
     "Capture on".into()
 }
 
@@ -130,6 +133,11 @@ fn setup(app: &mut tauri::App<Wry>) -> Result<(), Box<dyn std::error::Error>> {
     // The uploader will refresh the cached policy from the ingest API; until
     // then it is the cached copy, or the §7 defaults if none was stored.
     let policy = policy::load_cached(&buffer);
+    #[cfg(feature = "dev-all-hours")]
+    let policy = {
+        tracing::warn!("developer build: work hours ignored, recording at all hours");
+        policy.map(policy::Policy::recording_all_hours)
+    };
     let mut capture = Capture::new(SystemWindowSource, SystemIdleSource, policy, buffer);
     // Browser extension, via the native messaging host (PROTOCOL.md). If the
     // endpoint can't be opened, capture carries on with window events only.
